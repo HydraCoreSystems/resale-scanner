@@ -4,7 +4,10 @@ import type { SoldRow, SoldStats } from "@rs/core";
 
 export interface Account {
   id: string;
-  appleSub: string;
+  /** Apple subject for an account created through Sign in with Apple. Absent on Google accounts. */
+  appleSub?: string;
+  /** Google subject for an account created through Sign in with Google. Absent on Apple accounts. The two are never merged. */
+  googleSub?: string;
   createdAt: string;
   /** Lifetime free scans used. */
   freeUsed: number;
@@ -16,7 +19,7 @@ export interface Account {
   monthStart: string | null;
   /** Bought scans left. */
   packBalance: number;
-  /** Apple transaction ids already applied. */
+  /** Store transaction ids already applied (Apple transaction ids, Google Play order ids). */
   seenTransactions: string[];
 }
 
@@ -51,6 +54,7 @@ export type MaybePromise<T> = T | Promise<T>;
 export interface Store {
   getAccount(id: string): MaybePromise<Account | undefined>;
   getAccountByApple(sub: string): MaybePromise<Account | undefined>;
+  getAccountByGoogle(sub: string): MaybePromise<Account | undefined>;
   putAccount(a: Account): MaybePromise<void>;
   getScan(id: string): MaybePromise<ScanRecord | undefined>;
   putScan(s: ScanRecord): MaybePromise<void>;
@@ -97,6 +101,9 @@ export class FileStore implements Store {
   }
   getAccountByApple(sub: string) {
     return [...this.accounts.values()].find((a) => a.appleSub === sub);
+  }
+  getAccountByGoogle(sub: string) {
+    return [...this.accounts.values()].find((a) => a.googleSub === sub);
   }
   putAccount(a: Account) {
     this.accounts.set(a.id, a);

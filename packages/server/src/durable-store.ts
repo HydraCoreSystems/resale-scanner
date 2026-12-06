@@ -51,6 +51,7 @@ const CACHE_TTL_SECONDS = 3 * 24 * 3600;
  * with no connection pool. Keys:
  *   rs:acct:<id>            account JSON
  *   rs:apple:<sub>          account id for an Apple subject
+ *   rs:google:<sub>         account id for a Google subject (its own key prefix, so it can never collide with an Apple key)
  *   rs:scan:<id>            scan JSON
  *   rs:scans:<accountId>    sorted set of scan ids scored by created time
  *   rs:cache:<key>          sold row cache JSON, expires on its own
@@ -73,11 +74,15 @@ export class DurableStore implements Store {
     const id = await this.r.cmd<string | null>(["GET", `rs:apple:${sub}`]);
     return id ? this.getAccount(id) : undefined;
   }
+  async getAccountByGoogle(sub: string) {
+    const id = await this.r.cmd<string | null>(["GET", `rs:google:${sub}`]);
+    return id ? this.getAccount(id) : undefined;
+  }
   async putAccount(a: Account) {
-    await this.r.pipeline([
-      ["SET", `rs:acct:${a.id}`, JSON.stringify(a)],
-      ["SET", `rs:apple:${a.appleSub}`, a.id],
-    ]);
+    const cmds: Command[] = [["SET", `rs:acct:${a.id}`, JSON.stringify(a)]];
+    if (a.appleSub) cmds.push(["SET", `rs:apple:${a.appleSub}`, a.id]);
+    if (a.googleSub) cmds.push(["SET", `rs:google:${a.googleSub}`, a.id]);
+    await this.r.pipeline(cmds);
   }
   getScan(id: string) {
     return this.getJson<ScanRecord>(`rs:scan:${id}`);

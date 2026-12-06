@@ -1,3 +1,5 @@
+import { encodePlayReceipt, parsePlayReceipt } from "./play-receipt";
+import { platformCopy, type StorePlatform } from "./platform-copy";
 import { PRODUCT_ANNUAL, PRODUCT_MONTHLY, PRODUCT_PACK } from "./products";
 
 export interface StoreProduct {
@@ -22,6 +24,12 @@ export interface PurchaseClient {
    * so a paid pack is never lost to a dropped connection. The mock client does nothing here.
    */
   finish?(signedTransaction: string): Promise<void>;
+  /**
+   * Android only. After the server accepts a purchase the store returned on restore, closes it out: consumes a scan pack
+   * that was never consumed, so it can be bought again, and acknowledges a subscription that was never acknowledged.
+   * Does nothing on iOS and on the mock.
+   */
+  finishRestored?(receipt: string): Promise<void>;
 }
 
 export const PRODUCT_IDS: ProductId[] = [PRODUCT_MONTHLY, PRODUCT_ANNUAL, PRODUCT_PACK];
@@ -61,7 +69,7 @@ export class MockPurchaseClient implements PurchaseClient {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Real client on expo-iap (StoreKit 2).
+// Real client on expo-iap (StoreKit 2 on iOS, Google Play Billing on Android).
 // ---------------------------------------------------------------------------------------------
 
 /** The slice of expo-iap this client uses. purchases.ts binds the real module; tests bind a fake. */
@@ -73,17 +81,31 @@ export interface IapStoreProduct {
   type?: string;
   subscriptionPeriodUnitIOS?: string | null;
   subscriptionPeriodNumberIOS?: string | null;
+  /** Android subscriptions: one entry per offer on the product. Each carries the token a purchase request needs. */
+  subscriptionOffers?: IapSubscriptionOffer[] | null;
+}
+export interface IapSubscriptionOffer {
+  offerTokenAndroid?: string | null;
+  pricingPhasesAndroid?: { pricingPhaseList: { billingPeriod: string; formattedPrice: string; recurrenceMode: number }[] } | null;
 }
 export interface IapPurchase {
   productId: string;
   transactionId: string;
-  /** On iOS this carries the StoreKit 2 signed transaction (JWS). */
+  /** On iOS this carries the StoreKit 2 signed transaction (JWS). On Android it is the Play purchase token. */
   purchaseToken?: string | null;
+  /** Android. "pending" means the buyer has not paid yet (a cash or delayed method). Nothing may be granted. */
+  purchaseState?: "pending" | "purchased" | "unknown";
+  isAcknowledgedAndroid?: boolean | null;
 }
+/** Apple sends one sku. Google Play sends a list of skus, and for a subscription the offer token the store gave for it. */
+export type IapPurchaseRequest =
+  | { apple: { sku: string } }
+  | { google: { skus: string[]; subscriptionOffers?: { sku: string; offerToken: string }[] } };
+
 export interface IapApi {
   initConnection(): Promise<boolean>;
   fetchProducts(req: { skus: string[]; type: "in-app" | "subs" | "all" }): Promise<IapStoreProduct[] | null | undefined>;
-  requestPurchase(req: { type: "in-app" | "subs"; request: { apple: { sku: string } } }): Promise<unknown>;
+  requestPurchase(req: { type: "in-app" | "subs"; request: IapPurchaseRequest }): Promise<unknown>;
   getAvailablePurchases(): Promise<IapPurchase[]>;
   restorePurchases(): Promise<void>;
   finishTransaction(a: { purchase: IapPurchase; isConsumable: boolean }): Promise<void>;
@@ -108,24 +130,54 @@ const periodText = (p: IapStoreProduct): string => {
   return n === 1 ? ` per ${unit}` : ` every ${n} ${unit}s`;
 };
 
+/** ISO 8601 billing periods Play uses for our plans. Anything else is shown without a period rather than guessed. */
+const androidPeriodText = (iso: string | undefined): string => {
+  const m = /^P(\d+)([DWMY])$/.exec(iso ?? "");
+  if (!m) return "";
+  const n = Number(m[1]);
+  const unit = { D: "day", W: "week", M: "month", Y: "year" }[m[2] as "D" | "W" | "M" | "Y"];
+  return n === 1 ? ` per ${unit}` : ` every ${n} ${unit}s`;
+};
+
+/**
+ * The offer to sell on Play: the plain base plan price, one phase that repeats until cancelled. A free trial or an
+ * introductory price has more than one phase, so those offers are skipped. With no plain offer, the first one is used.
+ */
+function pickAndroidOffer(p: IapStoreProduct): { token: string; formattedPrice: string; billingPeriod: string } | null {
+  const offers = (p.subscriptionOffers ?? []).filter((o) => !!o.offerTokenAndroid);
+  const phases = (o: IapSubscriptionOffer) => o.pricingPhasesAndroid?.pricingPhaseList ?? [];
+  const plain = offers.find((o) => phases(o).length === 1 && phases(o)[0]?.recurrenceMode === 1) ?? offers[0];
+  if (!plain) return null;
+  const list = phases(plain);
+  const last = list[list.length - 1];
+  if (!last) return null;
+  return { token: plain.offerTokenAndroid as string, formattedPrice: last.formattedPrice, billingPeriod: last.billingPeriod };
+}
+
 export class ExpoIapPurchaseClient implements PurchaseClient {
   readonly kind = "storekit" as const;
   private connected: Promise<void> | null = null;
   private open = new Map<string, IapPurchase>();
+  /** Android: the offer token Play needs for each subscription, read when the products load. */
+  private offers = new Map<string, string>();
+  private copy;
 
   constructor(
     private iap: IapApi,
     private buyTimeoutMs = 10 * 60 * 1000,
-  ) {}
+    private platform: StorePlatform = "ios",
+  ) {
+    this.copy = platformCopy(platform);
+  }
 
   private connect(): Promise<void> {
     this.connected ??= this.iap.initConnection().then(
       (ok) => {
-        if (!ok) throw new PurchaseFailure("The App Store is not available on this device right now.");
+        if (!ok) throw new PurchaseFailure(this.copy.storeUnavailable);
       },
       (e) => {
         this.connected = null;
-        throw new PurchaseFailure(`Could not reach the App Store. ${e instanceof Error ? e.message : ""}`.trim());
+        throw new PurchaseFailure(`${this.copy.storeUnreachable} ${e instanceof Error ? e.message : ""}`.trim());
       },
     );
     return this.connected;
@@ -139,16 +191,34 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
     for (const id of PRODUCT_IDS) {
       const p = got.find((x) => x.id === id);
       if (!p || !p.displayPrice) continue;
-      out.push({ id, title: DETAIL[id].title, priceText: p.displayPrice + (SUBSCRIPTIONS.has(id) ? periodText(p) : ""), detail: DETAIL[id].detail });
+      if (this.platform === "android" && SUBSCRIPTIONS.has(id)) {
+        const offer = pickAndroidOffer(p);
+        // A plan with no sellable offer is left out, never filled from the spec.
+        if (!offer) continue;
+        this.offers.set(id, offer.token);
+        out.push({ id, title: DETAIL[id].title, priceText: offer.formattedPrice + androidPeriodText(offer.billingPeriod), detail: DETAIL[id].detail });
+        continue;
+      }
+      out.push({ id, title: DETAIL[id].title, priceText: p.displayPrice + (SUBSCRIPTIONS.has(id) && this.platform === "ios" ? periodText(p) : ""), detail: DETAIL[id].detail });
     }
     if (out.length === 0) throw new PurchaseFailure("The store has no prices for this app yet. Try again later.");
     return out;
   }
 
+  /** The string the app and the server pass around for this purchase. iOS: the signed transaction. Android: a Play receipt. */
   private remember(p: IapPurchase): string | null {
     if (!p.purchaseToken) return null;
-    this.open.set(p.purchaseToken, p);
-    return p.purchaseToken;
+    const receipt = this.platform === "android" ? encodePlayReceipt(p.productId, p.purchaseToken) : p.purchaseToken;
+    this.open.set(receipt, p);
+    return receipt;
+  }
+
+  /** Android subscriptions need the offer token. If the products were not loaded yet, load them now. */
+  private async offerTokenFor(productId: string): Promise<string> {
+    if (!this.offers.has(productId)) await this.products().catch(() => []);
+    const t = this.offers.get(productId);
+    if (!t) throw new PurchaseFailure("This plan is not available right now. Try again later.");
+    return t;
   }
 
   async buy(productId: string): Promise<string> {
@@ -168,9 +238,14 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
       subs.push(
         this.iap.onPurchase((p) => {
           if (p.productId !== productId) return;
+          // Play can report a purchase the buyer has not paid for yet. Nothing is granted and nothing is closed out.
+          if (p.purchaseState === "pending") {
+            finish(() => reject(new PurchaseFailure("Your payment is still pending. You will get your scans when it goes through. Use Restore purchases after that.")));
+            return;
+          }
           const signed = this.remember(p);
           if (signed) finish(() => resolve(signed));
-          else finish(() => reject(new PurchaseFailure("The App Store did not send a signed receipt. Use Restore purchases.")));
+          else finish(() => reject(new PurchaseFailure(this.copy.noReceipt)));
         }),
         this.iap.onError((e) => {
           if (e.productId && e.productId !== productId) return;
@@ -178,16 +253,27 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
           finish(() => reject(new PurchaseFailure(cancelled ? "Purchase cancelled." : e.message || "The purchase did not go through.", cancelled)));
         }),
       );
-      this.iap
-        .requestPurchase({ type: SUBSCRIPTIONS.has(productId) ? "subs" : "in-app", request: { apple: { sku: productId } } })
-        .catch((e: unknown) => finish(() => reject(new PurchaseFailure(e instanceof Error ? e.message : "The purchase did not go through."))));
+      void (async () => {
+        const type = SUBSCRIPTIONS.has(productId) ? "subs" : "in-app";
+        let request: IapPurchaseRequest;
+        if (this.platform === "android") {
+          request =
+            type === "subs"
+              ? { google: { skus: [productId], subscriptionOffers: [{ sku: productId, offerToken: await this.offerTokenFor(productId) }] } }
+              : { google: { skus: [productId] } };
+        } else {
+          request = { apple: { sku: productId } };
+        }
+        await this.iap.requestPurchase({ type, request });
+      })().catch((e: unknown) => finish(() => reject(e instanceof PurchaseFailure ? e : new PurchaseFailure(e instanceof Error ? e.message : "The purchase did not go through."))));
     });
   }
 
   async restore(): Promise<string[]> {
     await this.connect();
     try {
-      await this.iap.restorePurchases();
+      // Play has nothing to sync. The owned list below is read straight from the store.
+      if (this.platform === "ios") await this.iap.restorePurchases();
     } catch (e) {
       throw new PurchaseFailure(`Could not restore purchases. ${e instanceof Error ? e.message : ""}`.trim());
     }
@@ -195,6 +281,7 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
     const out: string[] = [];
     for (const p of owned) {
       if (!isProductId(p.productId)) continue;
+      if (this.platform === "android" && p.purchaseState === "pending") continue;
       const signed = this.remember(p);
       if (signed) out.push(signed);
     }
@@ -207,13 +294,24 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
     await this.iap.finishTransaction({ purchase: p, isConsumable: p.productId === PRODUCT_PACK });
     this.open.delete(signedTransaction);
   }
+
+  async finishRestored(receipt: string): Promise<void> {
+    if (this.platform !== "android" || !parsePlayReceipt(receipt)) return;
+    const p = this.open.get(receipt);
+    if (!p) return;
+    const isPack = p.productId === PRODUCT_PACK;
+    // An owned scan pack was never consumed, so it blocks buying another. A subscription only needs acknowledging once.
+    if (!isPack && p.isAcknowledgedAndroid !== false) return;
+    await this.iap.finishTransaction({ purchase: p, isConsumable: isPack });
+    this.open.delete(receipt);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Selection. The mock needs two things at once: the development flag and a development build.
 // ---------------------------------------------------------------------------------------------
 
-export function selectPurchaseClient(o: { mockFlag: string | undefined; isDevBuild: boolean; iap: IapApi }): PurchaseClient {
+export function selectPurchaseClient(o: { mockFlag: string | undefined; isDevBuild: boolean; iap: IapApi; platform?: StorePlatform }): PurchaseClient {
   if (o.mockFlag === "1" && o.isDevBuild) return new MockPurchaseClient();
-  return new ExpoIapPurchaseClient(o.iap);
+  return new ExpoIapPurchaseClient(o.iap, undefined, o.platform ?? "ios");
 }

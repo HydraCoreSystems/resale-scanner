@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { cleanRows, computeStats, type SoldRow } from "@rs/core";
-import type { IdentityVerifier, Sessions } from "./auth";
+import { GoogleNotConfiguredError, type IdentityVerifier, type Sessions } from "./auth";
+import { PurchaseUnavailableError, type GooglePlayVerifier } from "./google-play";
 import { pickCandidates } from "./naming";
 import type { BarcodeProvider, NamingProvider, SoldProvider } from "./providers/types";
 import { VendorError } from "./providers/types";
 import { entitlement, refundScan, spendScan } from "./quota";
-import { PurchaseNotConfiguredError, packScans, type PurchaseVerifier } from "./subscriptions";
+import { PurchaseNotConfiguredError, packScans, type PurchaseVerifier, type VerifiedTransaction } from "./subscriptions";
 import type { Account, ScanRecord, Store } from "./store";
 
 export interface Deps {
@@ -16,8 +17,12 @@ export interface Deps {
   barcode: BarcodeProvider;
   sold: SoldProvider;
   identity: IdentityVerifier;
+  /** Sign in with Google. Left out, the Google route answers 503 and signs nobody in. */
+  googleIdentity?: IdentityVerifier;
   sessions: Sessions;
   purchases: PurchaseVerifier;
+  /** Google Play purchase verification. Left out, the Google Play route answers 503 and grants nothing. */
+  googlePlay?: GooglePlayVerifier;
   now?: () => Date;
   cacheTtlMs?: number;
 }
@@ -42,6 +47,17 @@ export function createApp(deps: Deps) {
     sold: deps.sold.dataSource,
     purchases: deps.purchases.dataSource,
   });
+  const newAccount = (keys: { appleSub?: string; googleSub?: string }): Account => ({
+    id: randomUUID(),
+    ...keys,
+    createdAt: now().toISOString(),
+    freeUsed: 0,
+    subscription: null,
+    monthUsed: 0,
+    monthStart: null,
+    packBalance: 0,
+    seenTransactions: [],
+  });
 
   app.get("/health", (c) => c.json({ ok: true }));
 
@@ -56,24 +72,35 @@ export function createApp(deps: Deps) {
     }
     let account = await deps.store.getAccountByApple(sub);
     if (!account) {
-      account = {
-        id: randomUUID(),
-        appleSub: sub,
-        createdAt: now().toISOString(),
-        freeUsed: 0,
-        subscription: null,
-        monthUsed: 0,
-        monthStart: null,
-        packBalance: 0,
-        seenTransactions: [],
-      };
+      account = newAccount({ appleSub: sub });
+      await deps.store.putAccount(account);
+    }
+    return c.json({ token: await deps.sessions.issue(account.id), entitlement: entitlement(account, now()), dataSources: sources() });
+  });
+
+  // Sign in with Google. A Google account is keyed on the Google subject alone, under its own key, so it can never be
+  // the same account as an Apple one. There is no linking between the two: a Google sign in creates and loads its own account.
+  app.post("/v1/auth/google", async (c) => {
+    const body = z.object({ idToken: z.string().min(5) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return err(c, 400, "Missing identity token.");
+    if (!deps.googleIdentity) return err(c, 503, "Sign in with Google is not switched on at the server yet.");
+    let sub: string;
+    try {
+      sub = (await deps.googleIdentity.verify(body.data.idToken)).sub;
+    } catch (e) {
+      if (e instanceof GoogleNotConfiguredError) return err(c, 503, "Sign in with Google is not switched on at the server yet.");
+      return err(c, 401, "Sign in with Google could not be verified.");
+    }
+    let account = await deps.store.getAccountByGoogle(sub);
+    if (!account) {
+      account = newAccount({ googleSub: sub });
       await deps.store.putAccount(account);
     }
     return c.json({ token: await deps.sessions.issue(account.id), entitlement: entitlement(account, now()), dataSources: sources() });
   });
 
   app.use("/v1/*", async (c, next) => {
-    if (c.req.path === "/v1/auth/apple") return next();
+    if (c.req.path === "/v1/auth/apple" || c.req.path === "/v1/auth/google") return next();
     const h = c.req.header("Authorization") ?? "";
     const token = h.startsWith("Bearer ") ? h.slice(7) : "";
     const id = token ? await deps.sessions.check(token) : null;
@@ -309,7 +336,22 @@ export function createApp(deps: Deps) {
     return c.json({ ok: true });
   });
 
-  // purchases (Apple only)
+  // purchases
+
+  /** Applies a verified purchase once. The same store transaction id is never applied twice. */
+  const grant = async (account: Account, tx: VerifiedTransaction) => {
+    if (account.seenTransactions.includes(tx.transactionId)) return;
+    account.seenTransactions.push(tx.transactionId);
+    const scans = packScans(tx.productId);
+    if (scans > 0) account.packBalance += scans;
+    if (tx.expiresAt) {
+      const cur = account.subscription ? new Date(account.subscription.expiresAt).getTime() : 0;
+      if (new Date(tx.expiresAt).getTime() > cur) account.subscription = { productId: tx.productId, expiresAt: tx.expiresAt };
+    }
+    await deps.store.putAccount(account);
+  };
+
+  // Apple purchases
 
   app.post("/v1/purchases", async (c) => {
     const account = c.get("account");
@@ -322,16 +364,25 @@ export function createApp(deps: Deps) {
       if (e instanceof PurchaseNotConfiguredError) return err(c, 503, "Purchases are not switched on at the server yet.");
       return err(c, 400, "That purchase could not be verified.");
     }
-    if (!account.seenTransactions.includes(tx.transactionId)) {
-      account.seenTransactions.push(tx.transactionId);
-      const scans = packScans(tx.productId);
-      if (scans > 0) account.packBalance += scans;
-      if (tx.expiresAt) {
-        const cur = account.subscription ? new Date(account.subscription.expiresAt).getTime() : 0;
-        if (new Date(tx.expiresAt).getTime() > cur) account.subscription = { productId: tx.productId, expiresAt: tx.expiresAt };
-      }
-      await deps.store.putAccount(account);
+    await grant(account, tx);
+    return c.json({ entitlement: entitlement(account, now()) });
+  });
+
+  // Google Play purchases. Verified with Google; the phone's word alone grants nothing.
+  app.post("/v1/purchases/google", async (c) => {
+    const account = c.get("account");
+    const body = z.object({ productId: z.string().min(3).max(100), purchaseToken: z.string().min(5).max(4096) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return err(c, 400, "Missing purchase receipt.");
+    if (!deps.googlePlay) return err(c, 503, "Purchases are not switched on at the server yet.");
+    let tx;
+    try {
+      tx = await deps.googlePlay.verify(body.data.productId, body.data.purchaseToken);
+    } catch (e) {
+      if (e instanceof PurchaseNotConfiguredError) return err(c, 503, "Purchases are not switched on at the server yet.");
+      if (e instanceof PurchaseUnavailableError) return err(c, 502, "Google Play did not answer. You were not charged twice. Try again in a minute.");
+      return err(c, 400, "That purchase could not be verified.");
     }
+    await grant(account, tx);
     return c.json({ entitlement: entitlement(account, now()) });
   });
 

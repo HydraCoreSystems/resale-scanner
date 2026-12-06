@@ -1,7 +1,8 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Platform, ScrollView, Text, View } from "react-native";
 import { api } from "../src/api";
+import { platformCopy } from "../src/platform-copy";
 import { PRODUCT_ANNUAL } from "../src/products";
 import { purchases, type StoreProduct } from "../src/purchases";
 import { useSession } from "../src/session";
@@ -13,6 +14,8 @@ const BENEFITS = [
   "A clear call at the tag price, after fees and shipping.",
   "Your scan history, saved for the register.",
 ];
+
+const copy = platformCopy(Platform.OS === "android" ? "android" : "ios");
 
 export default function Paywall() {
   const router = useRouter();
@@ -47,9 +50,13 @@ export default function Paywall() {
     try {
       const all = await purchases.restore();
       let last = entitlement;
-      for (const s of all) last = (await api.purchase(s)).entitlement;
+      for (const s of all) {
+        last = (await api.purchase(s)).entitlement;
+        // Android: close out an owned pack or an unacknowledged plan the server has now accepted. A failure here must not undo the grant.
+        await purchases.finishRestored?.(s).catch(() => {});
+      }
       if (last) setEntitlement(last);
-      if (all.length === 0) setError("No earlier purchases found on this Apple ID.");
+      if (all.length === 0) setError(copy.nothingToRestore);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Restore did not work.");
     } finally {
@@ -106,7 +113,7 @@ export default function Paywall() {
 
       <View style={{ marginTop: space.lg, gap: space.xs }}>
         <Text style={[type.caption, { lineHeight: 18 }]}>
-          Subscriptions renew automatically each period until you cancel in your Apple ID settings, at least 24 hours before the period ends. Payment is charged to your Apple ID.
+          {copy.renewalNotice}
         </Text>
         <Text style={[type.caption, { lineHeight: 18 }]}>Scan packs are one time purchases and do not expire.</Text>
       </View>

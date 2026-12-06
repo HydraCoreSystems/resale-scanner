@@ -1,5 +1,6 @@
 import Constants from "expo-constants";
 import type { SoldRow, SoldStats } from "@rs/core";
+import { parsePlayReceipt } from "./play-receipt";
 
 const extra = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "http://localhost:8787";
@@ -90,16 +91,17 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
     throw new ApiError("No signal to the scan service. Check your connection and try again.", 0);
   }
   const json = (await res.json().catch(() => ({}))) as { error?: string };
-  if (res.status === 401 && path !== "/v1/auth/apple") onSignedOut?.();
+  if (res.status === 401 && path !== "/v1/auth/apple" && path !== "/v1/auth/google") onSignedOut?.();
   if (!res.ok) throw new ApiError(json.error ?? "Something went wrong. Try again.", res.status);
   return json as T;
 }
 
 export const api = {
-  signIn: (identityToken: string) =>
-    request<{ token: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>("/v1/auth/apple", {
-      body: { identityToken },
-    }),
+  signIn: (identityToken: string, provider: "apple" | "google" = "apple") =>
+    request<{ token: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>(
+      provider === "google" ? "/v1/auth/google" : "/v1/auth/apple",
+      { body: provider === "google" ? { idToken: identityToken } : { identityToken } },
+    ),
   me: () => request<{ accountId: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>("/v1/me"),
   scanPhoto: (imageBase64: string, mime: "image/jpeg") => request<NameResult>("/v1/scans/photo", { body: { imageBase64, mime } }),
   scanBarcode: (code: string) => request<BarcodeResult>("/v1/scans/barcode", { body: { code } }),
@@ -111,5 +113,11 @@ export const api = {
   saveCall: (id: string, tagPrice: number, call: string) =>
     request<ScanSummary>(`/v1/scans/${id}`, { method: "PATCH", body: { tagPrice, call } }),
   remove: (id: string) => request<{ ok: true }>(`/v1/scans/${id}`, { method: "DELETE" }),
-  purchase: (signedTransaction: string) => request<{ entitlement: Entitlement }>("/v1/purchases", { body: { signedTransaction } }),
+  /** An Apple signed transaction goes to the Apple route unchanged. A Google Play receipt goes to the Google Play route. */
+  purchase: (receipt: string) => {
+    const play = parsePlayReceipt(receipt);
+    return play
+      ? request<{ entitlement: Entitlement }>("/v1/purchases/google", { body: { productId: play.productId, purchaseToken: play.purchaseToken } })
+      : request<{ entitlement: Entitlement }>("/v1/purchases", { body: { signedTransaction: receipt } });
+  },
 };

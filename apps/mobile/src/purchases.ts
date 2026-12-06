@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as ExpoIap from "expo-iap";
 import { selectPurchaseClient, type IapApi, type IapPurchase, type IapStoreProduct, type PurchaseClient } from "./purchases-client";
 
@@ -8,7 +9,7 @@ export { PurchaseFailure } from "./purchases-client";
 const iap: IapApi = {
   initConnection: () => ExpoIap.initConnection(),
   fetchProducts: async (req) => (await ExpoIap.fetchProducts(req)) as IapStoreProduct[] | null | undefined,
-  requestPurchase: (req) => ExpoIap.requestPurchase(req),
+  requestPurchase: (req) => ExpoIap.requestPurchase(req as unknown as Parameters<typeof ExpoIap.requestPurchase>[0]),
   getAvailablePurchases: async () => (await ExpoIap.getAvailablePurchases()) as IapPurchase[],
   restorePurchases: async () => {
     await ExpoIap.restorePurchases();
@@ -28,4 +29,5 @@ export const purchases: PurchaseClient = selectPurchaseClient({
   mockFlag: process.env.EXPO_PUBLIC_MOCK_PURCHASES,
   isDevBuild: typeof __DEV__ !== "undefined" && __DEV__ === true,
   iap,
+  platform: Platform.OS === "android" ? "android" : "ios",
 });

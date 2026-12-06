@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createApp } from "./app";
-import { AppleIdentityVerifier, DevIdentityVerifier, Sessions } from "./auth";
+import { AppleIdentityVerifier, DevIdentityVerifier, GoogleIdentityVerifier, Sessions, UnconfiguredGoogleVerifier } from "./auth";
+import { MockGooglePlayVerifier, createGooglePlayVerifier } from "./google-play";
 import { createStore } from "./durable-store";
 import { CompSniper } from "./providers/compsniper";
 import { MockBarcode, MockNaming, MockSold } from "./providers/mock";
@@ -41,6 +42,13 @@ export function createServerlessApp() {
   const purchases = env.APPLE_BUNDLE_ID
     ? createPurchaseVerifier(env)
     : new MockPurchaseVerifier();
+  const googleIdentity = env.GOOGLE_WEB_CLIENT_ID
+    ? new GoogleIdentityVerifier(env.GOOGLE_WEB_CLIENT_ID.trim())
+    : env.APPLE_BUNDLE_ID
+      ? new UnconfiguredGoogleVerifier()
+      : new DevIdentityVerifier();
+  const googlePlay =
+    env.APPLE_BUNDLE_ID || env.GOOGLE_PLAY_PACKAGE_NAME ? createGooglePlayVerifier(env) : new MockGooglePlayVerifier();
   const { store } = createStore(env, log, { filePath: env.DATA_FILE });
   const secret = env.SESSION_SECRET || randomBytes(32).toString("hex");
 
@@ -50,6 +58,8 @@ export function createServerlessApp() {
     barcode,
     sold,
     identity,
+    googleIdentity,
+    googlePlay,
     sessions: new Sessions(secret),
     purchases,
   });

@@ -9,7 +9,7 @@ interface Session {
   signedIn: boolean;
   entitlement: Entitlement | null;
   dataSources: Record<string, DataSource> | null;
-  signIn: (identityToken: string) => Promise<void>;
+  signIn: (identityToken: string, provider?: "apple" | "google") => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setEntitlement: (e: Entitlement) => void;
@@ -56,8 +56,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })();
   }, [refresh, signOut]);
 
-  const signIn = useCallback(async (identityToken: string) => {
-    const r = await api.signIn(identityToken);
+  const signIn = useCallback(async (identityToken: string, provider: "apple" | "google" = "apple") => {
+    const r = await api.signIn(identityToken, provider);
     setToken(r.token);
     await SecureStore.setItemAsync(TOKEN_KEY, r.token);
     setEntitlement(r.entitlement);

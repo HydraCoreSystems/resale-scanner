@@ -1,0 +1,163 @@
+name: Android Build (AAB)
+
+# Builds a signed release AAB with the 2ndGlance upload keystore held as repo secrets, verifies it, and keeps it as an artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/android-build-1]
+  pull_request:
+    branches: [v1-build]
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # only used to commit the verify output back to claude/android-build-1
+
+env:
+  # Public fingerprint of the upload key (alias 2ndglance-upload). The verify step pins the signature to it.
+  EXPECTED_UPLOAD_SHA1: "5A:51:9D:39:9C:E7:99:40:D0:50:07:E4:37:D5:04:1F:1D:88:3C:94"
+  BUNDLETOOL_VERSION: "1.18.1"
+
+jobs:
+  build:
+    name: Build and verify AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Check the signing secrets are present
+        env:
+          S1: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          S2: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          S3: ${{ secrets.ANDROID_KEY_ALIAS }}
+          S4: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$S1" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$S2" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$S3" ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$S4" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secrets:$missing. Not working around it. Report it and wait."
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+          bash scripts/test-verify-aab.sh
+
+      - name: Decode the upload keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          base64 -d <<< "$ANDROID_KEYSTORE_BASE64" > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Prebuild the Android project (generated, never edited by hand)
+        working-directory: apps/mobile
+        env:
+          CI: "1"
+          # The Google web client id is not a secret. The desk sets it as a repo variable. Without it the Google button
+          # shows a plain "not set up in this build" message, and the server check below still runs.
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          if [ -z "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ]; then
+            echo "::warning::Repo variable GOOGLE_WEB_CLIENT_ID is not set. Sign in with Google will not work in this build."
+          fi
+          npx expo prebuild --platform android --no-install
+
+      - name: Build the release AAB
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          NODE_ENV: production
+        run: ./gradlew bundleRelease --no-daemon --stacktrace
+
+      - name: Fetch bundletool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          echo "BUNDLETOOL_JAR=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
+
+      - name: Verify the AAB
+        run: |
+          set -o pipefail
+          mkdir -p out
+          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab out/2ndglance-1.0.0-1.aab
+          bash scripts/verify-aab.sh out/2ndglance-1.0.0-1.aab 2>&1 | tee out/verify-output.txt
+
+      - name: Upload the AAB and verify output
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2ndglance-aab
+          path: |
+            out/2ndglance-1.0.0-1.aab
+            out/verify-output.txt
+          if-no-files-found: error
+
+      - name: Commit the verify output to the build report
+        if: github.ref == 'refs/heads/claude/android-build-1'
+        run: |
+          set -eu
+          aab=out/2ndglance-1.0.0-1.aab
+          note="$RUNNER_TEMP/verify-note.md"
+          {
+            echo "## Verify output from GitHub Actions run ${GITHUB_RUN_ID} (commit ${GITHUB_SHA})"
+            echo
+            echo "AAB file name: $(basename "$aab")"
+            echo "AAB size in bytes: $(stat -c %s "$aab")"
+            echo "AAB sha256: $(sha256sum "$aab" | cut -d' ' -f1)"
+            echo
+            echo '```'
+            cat out/verify-output.txt
+            echo '```'
+          } > "$note"
+          # The prebuild rewrites tracked files (apps/mobile/package.json), and git refuses to pull with a dirty tree
+          # (exit 128). Everything the build produced is already uploaded, so put the tracked files back first.
+          git reset --hard HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4; do
+            git fetch --no-tags origin claude/android-build-1
+            git reset --hard FETCH_HEAD
+            mkdir -p docs/build-reports
+            cp "$note" docs/build-reports/android-build-1-verify.md
+            git add docs/build-reports/android-build-1-verify.md
+            git commit -m "Build report: AAB verify output from run ${GITHUB_RUN_ID}"
+            if git push origin HEAD:claude/android-build-1; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt was rejected, fetching again"
+            sleep $((attempt * 3))
+          done
+          echo "::error::Could not push the verify output after 4 attempts"
+          exit 1
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"

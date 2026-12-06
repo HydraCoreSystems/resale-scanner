@@ -1,6 +1,6 @@
 # Resale Scanner (working name)
 
-Phone app for thrift, estate sale and flea market shoppers. Photograph or scan an item, see what it recorded sold for on eBay, and get a Buy, Close call or Pass call at the tag price after fees and shipping. Version one is iPhone only. The full spec is in `docs/SPEC_v1.md`.
+Phone app for thrift, estate sale and flea market shoppers. Photograph or scan an item, see what it recorded sold for on eBay, and get a Buy, Close call or Pass call at the tag price after fees and shipping. Version one ships on iPhone first, with an Android build for Google Play on the same code. The full spec is in `docs/SPEC_v1.md`.
 
 ## Layout
 
@@ -27,7 +27,7 @@ Implement `SoldProvider`, `NamingProvider` or `BarcodeProvider` from `packages/s
 
 ## Rules the code follows
 
-* iPhone first. Apple sign in and Apple purchases only. No Android specific service anywhere, and one Expo project so Android later is a packaging step.
+* One Expo project for both stores. iOS signs in with Apple and buys through the App Store. Android signs in with Google and buys through Google Play. The server verifies each separately, and a Google account and an Apple account are never merged.
 * The free build carries every feature. The only limit is the scan count from the spec: 5 free, then 100 a month on the subscription, then packs of 25.
 * Nothing is bought before the app earns. Every vendor runs inside its free tier or on mock data.
 * Photos are held in memory for one scan and never written to disk or the database.
