@@ -1,8 +1,11 @@
 import * as AppleAuthentication from "expo-apple-authentication";
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import GoogleButton from "./GoogleButton";
+import { GoogleSignInFailure, googleIdToken, realGoogleSignIn } from "./google-signin";
 import { useSession } from "./session";
+import { signInRoute } from "./signin-route";
 import { colors, radius, shadow, space, type } from "./theme";
 import { Button, Card, ErrorCard } from "./ui";
 
@@ -15,13 +18,27 @@ const STEPS: { lead: string; rest: string }[] = [
 export default function SignIn() {
   const { signIn } = useSession();
   const { height } = useWindowDimensions();
+  const provider = signInRoute(Platform.OS);
   const [appleOk, setAppleOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void AppleAuthentication.isAvailableAsync().then(setAppleOk);
-  }, []);
+    if (provider === "apple") void AppleAuthentication.isAvailableAsync().then(setAppleOk);
+  }, [provider]);
+
+  // Android route. The account is keyed on Google's id only. No name or email is read.
+  const withGoogle = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await signIn(await googleIdToken(realGoogleSignIn()), "google");
+    } catch (e) {
+      if (!(e instanceof GoogleSignInFailure && e.cancelled)) setError(e instanceof Error ? e.message : "Sign in failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const withApple = async () => {
     setError(null);
@@ -85,7 +102,8 @@ export default function SignIn() {
 
         <ErrorCard message={error} style={{ marginTop: 28 }} />
         <View style={{ marginTop: 28, gap: space.md }}>
-          {appleOk ? (
+          {provider === "google" ? <GoogleButton onPress={() => void withGoogle()} disabled={busy} /> : null}
+          {provider === "apple" && appleOk ? (
             <AppleAuthentication.AppleAuthenticationButton
               buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
               buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}

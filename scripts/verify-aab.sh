@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Verifies a finished Android App Bundle and prints "AAB CHECK: PASS" only when every check passes.
+#
+# Usage: scripts/verify-aab.sh path/to/app.aab
+#
+# Needs on PATH or by env: java, jarsigner, keytool, and a bundletool jar at $BUNDLETOOL_JAR.
+# Expected values are read from apps/mobile/app.json, never typed here:
+#   package, versionName (expo.version), versionCode (expo.android.versionCode).
+# Optional: EXPECTED_UPLOAD_SHA1 (colon separated) pins the signing certificate to the upload key.
+#
+# RULE (CramJam runs 1 and 2 failed on this): never pipe command output into grep -q. grep -q exits on the first
+# match, the writer gets SIGPIPE, and under pipefail a good bundle reads as a failed run. Every grep below is fed
+# with a here string or a file. scripts/test-verify-aab.sh enforces this and stress tests it with long output.
+set -euo pipefail
+
+# ---------- pure checks. Each takes the text to look at as an argument and uses here strings only ----------
+
+has() { # has <regex> <text>   true when the regex matches somewhere in the text
+  local re="$1" text="$2"
+  grep -Eq -- "$re" <<< "$text"
+}
+
+manifest_attr() { # manifest_attr <attr> <manifest text>   first value of android:<attr>="..." on the manifest tag
+  local attr="$1" text="$2" line
+  line="$(grep -Em1 -- "<manifest" <<< "$text" || true)"
+  # The manifest tag can span lines in the dump, so fall back to scanning the whole text.
+  local scope="$line"
+  if ! has "android:${attr}=" "$scope"; then scope="$text"; fi
+  local m
+  m="$(grep -Eom1 -- "android:${attr}=\"[^\"]*\"" <<< "$scope" || true)"
+  m="${m#*=\"}"
+  printf '%s' "${m%\"}"
+}
+
+manifest_package() { # package is a plain attribute, not an android: one
+  local text="$1" m
+  m="$(grep -Eom1 -- 'package="[^"]*"' <<< "$text" || true)"
+  m="${m#*=\"}"
+  printf '%s' "${m%\"}"
+}
+
+permissions_of() { # one permission name per line, sorted, unique. Removed ones (tools:node="remove") are left out.
+  local text="$1" out
+  out="$({ grep -E -- '<uses-permission' <<< "$text" || true; } | { grep -v -- 'tools:node="remove"' || true; } | { grep -Eo -- 'android:name="[^"]*"' || true; })"
+  [ -n "$out" ] || return 0
+  sed -e 's/^android:name="//' -e 's/"$//' <<< "$out" | sort -u
+}
+
+is_debuggable() {
+  has 'android:debuggable="true"' "$1"
+}
+
+signature_verified() { # the jarsigner -verify output says the bundle is signed and intact
+  has '^jar verified' "$1" && ! has 'jar is unsigned' "$1"
+}
+
+signed_with_debug_key() {
+  has 'CN=Android Debug' "$1"
+}
+
+sha1_of() { # first SHA1 fingerprint in keytool -printcert output
+  local m
+  m="$(grep -Eom1 -- 'SHA1: *([0-9A-F]{2}:){19}[0-9A-F]{2}' <<< "$1" || true)"
+  m="${m#SHA1:}"
+  printf '%s' "${m# }"
+}
+
+# ---------- main ----------
+
+main() {
+  local aab="${1:?usage: verify-aab.sh path/to/app.aab}"
+  local here root cfg
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  root="$(cd "$here/.." && pwd)"
+  cfg="$root/apps/mobile/app.json"
+  local bundletool="${BUNDLETOOL_JAR:?set BUNDLETOOL_JAR to the bundletool jar}"
+
+  local want_pkg want_name want_code
+  want_pkg="$(node -p "require('$cfg').expo.android.package")"
+  want_name="$(node -p "require('$cfg').expo.version")"
+  want_code="$(node -p "require('$cfg').expo.android.versionCode")"
+
+  local fail=0
+  ok() { printf 'PASS  %s\n' "$1"; }
+  bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+  echo "== AAB file =="
+  [ -f "$aab" ] || { echo "FAIL  file not found: $aab"; echo "AAB CHECK: FAIL"; return 1; }
+  local size sha
+  size="$(stat -c%s "$aab")"
+  sha="$(sha256sum "$aab")"; sha="${sha%% *}"
+  echo "file:    $(basename "$aab")"
+  echo "bytes:   $size"
+  echo "sha256:  $sha"
+
+  echo "== Manifest =="
+  local manifest
+  manifest="$(java -jar "$bundletool" dump manifest --bundle="$aab")"
+  local got_pkg got_code got_name
+  got_pkg="$(manifest_package "$manifest")"
+  got_code="$(manifest_attr versionCode "$manifest")"
+  got_name="$(manifest_attr versionName "$manifest")"
+  echo "package:     $got_pkg"
+  echo "versionCode: $got_code"
+  echo "versionName: $got_name"
+  if [ "$got_pkg" = "$want_pkg" ]; then ok "package is $want_pkg (from app.json)"; else bad "package is '$got_pkg', app.json says '$want_pkg'"; fi
+  if [ "$got_code" = "$want_code" ]; then ok "versionCode is $want_code (from app.json)"; else bad "versionCode is '$got_code', app.json says '$want_code'"; fi
+  if [ "$got_name" = "$want_name" ]; then ok "versionName is $want_name (from app.json)"; else bad "versionName is '$got_name', app.json says '$want_name'"; fi
+  if is_debuggable "$manifest"; then bad "bundle is debuggable"; else ok "not debuggable"; fi
+
+  echo "== Permissions declared in the AAB =="
+  local perms
+  perms="$(permissions_of "$manifest")"
+  if [ -n "$perms" ]; then printf '%s\n' "$perms"; else echo "(none)"; fi
+  if has 'android\.permission\.RECORD_AUDIO' "$perms"; then bad "RECORD_AUDIO is declared and the app does not record audio"; else ok "RECORD_AUDIO is not declared"; fi
+
+  echo "== Signature =="
+  local signer cert
+  signer="$(jarsigner -verify -verbose -certs "$aab" 2>&1 || true)"
+  cert="$(keytool -printcert -jarfile "$aab" 2>&1 || true)"
+  if signature_verified "$signer"; then ok "jarsigner: jar verified"; else bad "jarsigner did not verify the bundle"; fi
+  if signed_with_debug_key "$cert"; then bad "signed with the Android debug key"; else ok "not signed with the debug key"; fi
+  local fp
+  fp="$(sha1_of "$cert")"
+  echo "signing certificate SHA-1: ${fp:-unreadable}"
+  if [ -z "$fp" ]; then bad "could not read the signing certificate"; else ok "signing certificate read"; fi
+  if [ -n "${EXPECTED_UPLOAD_SHA1:-}" ]; then
+    if [ "$fp" = "$EXPECTED_UPLOAD_SHA1" ]; then ok "certificate matches the upload key SHA-1"; else bad "certificate SHA-1 '$fp' is not the upload key '$EXPECTED_UPLOAD_SHA1'"; fi
+  fi
+
+  echo "== Result =="
+  if [ "$fail" -eq 0 ]; then echo "AAB CHECK: PASS"; return 0; fi
+  echo "AAB CHECK: FAIL"
+  return 1
+}
+
+# Run main only when executed, not when sourced by the test script.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -1,7 +1,9 @@
 import { DEFAULT_SETTINGS, type VerdictSettings } from "@rs/core";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import Constants from "expo-constants";
+import { Linking, Platform, ScrollView, Text, View } from "react-native";
+import { manageSubscriptionsUrl } from "../src/platform-copy";
 import { useSession } from "../src/session";
 import { useVerdictSettings } from "../src/settings";
 import { colors, layout, space, type } from "../src/theme";
@@ -81,6 +83,13 @@ export default function Settings() {
 
       <View style={{ marginTop: space.md, gap: space.md }}>
         <Button label="Get more scans" onPress={() => router.push("/paywall")} />
+        {Platform.OS === "android" && paid ? (
+          <Button
+            label="Manage subscription"
+            kind="quiet"
+            onPress={() => void Linking.openURL(manageSubscriptionsUrl("android", Constants.expoConfig?.android?.package)).catch(() => {})}
+          />
+        ) : null}
         <Button label="Sign out" kind="dangerQuiet" onPress={() => void signOut()} />
       </View>
 
