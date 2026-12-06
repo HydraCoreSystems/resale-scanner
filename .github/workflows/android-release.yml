@@ -1,0 +1,89 @@
+name: Android Release Asset
+
+# Publishes an already verified AAB from an earlier Android Build run as a GitHub release asset.
+# It never rebuilds. It downloads the run artifact, rechecks name, size and sha256 against the request file, then releases.
+on:
+  push:
+    branches: [claude/android-build-1]
+    paths: [".github/release-requests/*.env"]
+  workflow_dispatch:
+    inputs:
+      request:
+        description: "Request file name in .github/release-requests"
+        required: true
+        default: "2ndglance-android-1.0.0.env"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read the request
+        run: |
+          set -eu
+          req="${{ github.event.inputs.request }}"
+          [ -n "$req" ] || req="2ndglance-android-1.0.0.env"
+          cat ".github/release-requests/$req"
+          cat ".github/release-requests/$req" >> "$GITHUB_ENV"
+
+      - name: Download the artifact from the verified run
+        uses: actions/download-artifact@v4
+        with:
+          name: 2ndglance-aab
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dl
+
+      - name: Recheck the file against the verify output
+        run: |
+          set -eu
+          f="dl/$AAB_NAME"
+          [ -f "$f" ] || { echo "::error::$AAB_NAME not in the artifact"; ls -l dl; exit 1; }
+          size=$(stat -c %s "$f")
+          sum=$(sha256sum "$f" | cut -d' ' -f1)
+          echo "name: $AAB_NAME"; echo "bytes: $size"; echo "sha256: $sum"
+          [ "$size" = "$AAB_BYTES" ] || { echo "::error::size mismatch"; exit 1; }
+          [ "$sum" = "$AAB_SHA256" ] || { echo "::error::sha256 mismatch"; exit 1; }
+          v=$(cat dl/verify-output.txt)
+          case "$v" in *"AAB CHECK: PASS"*) echo "verify output says PASS" ;; *) echo "::error::artifact verify output is not PASS"; exit 1 ;; esac
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Not touching it."
+            exit 1
+          fi
+          cat > notes.md <<NOTES
+          2ndGlance Android 1.0.0, versionCode 1.
+
+          Signed Android App Bundle for the Play Console upload, built by Android Build run $RUN_ID at commit $TARGET_SHA.
+          Signed with the upload key, SHA-1 5A:51:9D:39:9C:E7:99:40:D0:50:07:E4:37:D5:04:1F:1D:88:3C:94.
+
+          File: $AAB_NAME
+          Size in bytes: $AAB_BYTES
+          sha256: $AAB_SHA256
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$TAG" "dl/$AAB_NAME" \
+            --target "$TARGET_SHA" \
+            --title "2ndGlance Android 1.0.0 (versionCode 1)" \
+            --notes-file notes.md
+
+      - name: Show the attached asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --json url,tagName,targetCommitish,assets --jq '{url,tagName,assets:[.assets[]|{name,size}]}'
