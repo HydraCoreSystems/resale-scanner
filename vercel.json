@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":null,"framework":null,"functions":{"api/handler.js":{"maxDuration":30}},"installCommand":"npm install","outputDirectory":null,"rewrites":[{"destination":"/api/handler","source":"/health"},{"destination":"/api/handler","source":"/v1/(.*)"}]}

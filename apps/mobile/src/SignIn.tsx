@@ -60,9 +60,9 @@ export default function SignIn() {
             shadow.card,
           ]}
         >
-          <Text style={type.tileLetters}>RS</Text>
+          <Text style={type.tileLetters}>2G</Text>
         </View>
-        <Text style={[type.wordmark, { marginTop: space.lg }]}>Resale Scanner</Text>
+        <Text style={[type.wordmark, { marginTop: space.lg }]}>2ndGlance</Text>
         <Text style={[type.body, { color: colors.muted, marginTop: space.md }]}>
           Photograph or scan an item. See what it actually sold for, and whether the tag price leaves you a profit.
         </Text>

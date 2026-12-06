@@ -45,16 +45,19 @@ export interface CacheEntry {
   vendor: string;
 }
 
+/** A store may answer at once (in memory) or later (hosted). Callers always await. */
+export type MaybePromise<T> = T | Promise<T>;
+
 export interface Store {
-  getAccount(id: string): Account | undefined;
-  getAccountByApple(sub: string): Account | undefined;
-  putAccount(a: Account): void;
-  getScan(id: string): ScanRecord | undefined;
-  putScan(s: ScanRecord): void;
-  deleteScan(id: string): void;
-  listScans(accountId: string, limit: number): ScanRecord[];
-  getCache(key: string): CacheEntry | undefined;
-  putCache(key: string, e: CacheEntry): void;
+  getAccount(id: string): MaybePromise<Account | undefined>;
+  getAccountByApple(sub: string): MaybePromise<Account | undefined>;
+  putAccount(a: Account): MaybePromise<void>;
+  getScan(id: string): MaybePromise<ScanRecord | undefined>;
+  putScan(s: ScanRecord): MaybePromise<void>;
+  deleteScan(id: string): MaybePromise<void>;
+  listScans(accountId: string, limit: number): MaybePromise<ScanRecord[]>;
+  getCache(key: string): MaybePromise<CacheEntry | undefined>;
+  putCache(key: string, e: CacheEntry): MaybePromise<void>;
 }
 
 interface Snapshot {

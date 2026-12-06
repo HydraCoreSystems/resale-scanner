@@ -6,8 +6,8 @@ import { CompSniper } from "./providers/compsniper";
 import { MockBarcode, MockNaming, MockSold } from "./providers/mock";
 import { SerpApiLens } from "./providers/serpapi";
 import { UpcItemDb } from "./providers/upcitemdb";
-import { FileStore } from "./store";
-import { MockPurchaseVerifier, UnconfiguredPurchaseVerifier } from "./subscriptions";
+import { createStore } from "./durable-store";
+import { createPurchaseVerifier, MockPurchaseVerifier } from "./subscriptions";
 
 const env = process.env;
 const log = (m: string) => console.log(`[server] ${m}`);
@@ -17,7 +17,11 @@ const naming = env.SERPAPI_KEY ? new SerpApiLens(env.SERPAPI_KEY) : new MockNami
 const barcode = env.USE_MOCK_BARCODE === "1" ? new MockBarcode() : new UpcItemDb(env.UPCITEMDB_USER_KEY);
 const sold = env.COMPSNIPER_KEY ? new CompSniper(env.COMPSNIPER_KEY) : new MockSold();
 const identity = env.APPLE_BUNDLE_ID ? new AppleIdentityVerifier(env.APPLE_BUNDLE_ID) : new DevIdentityVerifier();
-const purchases = env.APPLE_BUNDLE_ID ? new UnconfiguredPurchaseVerifier() : new MockPurchaseVerifier();
+// Real Apple verification once the store keys are set in the environment; before that, a verifier that
+// answers not configured and grants nothing. The mock verifier stays for local development only, when no
+// bundle id is set at all.
+const purchases = env.APPLE_BUNDLE_ID ? createPurchaseVerifier(env) : new MockPurchaseVerifier();
+const { store } = createStore(env, log, { filePath: env.DATA_FILE });
 
 const secret = env.SESSION_SECRET || randomBytes(32).toString("hex");
 if (!env.SESSION_SECRET) log("SESSION_SECRET not set: using a random one, sessions end when the server restarts.");
@@ -28,7 +32,7 @@ log(`sold data: ${sold.id} (${sold.dataSource})`);
 if (!env.APPLE_BUNDLE_ID) log("APPLE_BUNDLE_ID not set: dev sign in and mock purchases are ON. Never run this way in production.");
 
 const app = createApp({
-  store: new FileStore(env.DATA_FILE),
+  store,
   naming,
   barcode,
   sold,

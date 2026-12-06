@@ -31,6 +31,7 @@ export default function Paywall() {
     try {
       const signed = await purchases.buy(id);
       const r = await api.purchase(signed);
+      await purchases.finish?.(signed);
       setEntitlement(r.entitlement);
       router.back();
     } catch (e) {

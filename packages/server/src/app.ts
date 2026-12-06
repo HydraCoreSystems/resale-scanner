@@ -7,7 +7,7 @@ import { pickCandidates } from "./naming";
 import type { BarcodeProvider, NamingProvider, SoldProvider } from "./providers/types";
 import { VendorError } from "./providers/types";
 import { entitlement, refundScan, spendScan } from "./quota";
-import { packScans, type PurchaseVerifier } from "./subscriptions";
+import { PurchaseNotConfiguredError, packScans, type PurchaseVerifier } from "./subscriptions";
 import type { Account, ScanRecord, Store } from "./store";
 
 export interface Deps {
@@ -29,7 +29,7 @@ const LOOKBACKS = [90, 365] as const;
 
 type Env = { Variables: { account: Account } };
 
-const err = (c: Context, status: 400 | 401 | 402 | 404 | 413 | 429 | 502, message: string) => c.json({ error: message }, status);
+const err = (c: Context, status: 400 | 401 | 402 | 404 | 413 | 429 | 502 | 503, message: string) => c.json({ error: message }, status);
 
 export function createApp(deps: Deps) {
   const app = new Hono<Env>();
@@ -54,7 +54,7 @@ export function createApp(deps: Deps) {
     } catch {
       return err(c, 401, "Sign in with Apple could not be verified.");
     }
-    let account = deps.store.getAccountByApple(sub);
+    let account = await deps.store.getAccountByApple(sub);
     if (!account) {
       account = {
         id: randomUUID(),
@@ -67,7 +67,7 @@ export function createApp(deps: Deps) {
         packBalance: 0,
         seenTransactions: [],
       };
-      deps.store.putAccount(account);
+      await deps.store.putAccount(account);
     }
     return c.json({ token: await deps.sessions.issue(account.id), entitlement: entitlement(account, now()), dataSources: sources() });
   });
@@ -77,7 +77,7 @@ export function createApp(deps: Deps) {
     const h = c.req.header("Authorization") ?? "";
     const token = h.startsWith("Bearer ") ? h.slice(7) : "";
     const id = token ? await deps.sessions.check(token) : null;
-    const account = id ? deps.store.getAccount(id) : undefined;
+    const account = id ? await deps.store.getAccount(id) : undefined;
     if (!account) return err(c, 401, "Please sign in again.");
     c.set("account", account);
     return next();
@@ -104,14 +104,14 @@ export function createApp(deps: Deps) {
 
     const spent = spendScan(account, now());
     if (!spent) return outOfScans(c);
-    deps.store.putAccount(account);
+    await deps.store.putAccount(account);
 
     let matches;
     try {
       matches = await deps.naming.matchImage(new Uint8Array(bytes), body.data.mime);
     } catch (e) {
       refundScan(account, spent);
-      deps.store.putAccount(account);
+      await deps.store.putAccount(account);
       return err(c, 502, e instanceof VendorError ? "The photo match service did not answer. You were not charged." : "Could not read that photo. You were not charged.");
     }
     const cand = pickCandidates(matches);
@@ -125,7 +125,7 @@ export function createApp(deps: Deps) {
       priceCalls: 0,
       spentFrom: spent,
     };
-    deps.store.putScan(scan);
+    await deps.store.putScan(scan);
     return c.json({
       scanId: scan.id,
       candidates: cand.names,
@@ -148,19 +148,19 @@ export function createApp(deps: Deps) {
       product = await deps.barcode.lookup(body.data.code);
     } catch {
       refundScan(account, spent);
-      deps.store.putAccount(account);
+      await deps.store.putAccount(account);
       return err(c, 502, "The barcode lookup did not answer. You were not charged.");
     }
     if (!product) {
       refundScan(account, spent);
-      deps.store.putAccount(account);
+      await deps.store.putAccount(account);
       return c.json({
         found: false,
         message: "That barcode is not in the database. Take a photo or type the item's words. You were not charged.",
         entitlement: entitlement(account, now()),
       });
     }
-    deps.store.putAccount(account);
+    await deps.store.putAccount(account);
     const names = [product.title];
     const alt = [product.brand, product.model].filter(Boolean).join(" ");
     if (alt && !product.title.toLowerCase().includes(alt.toLowerCase())) names.push(alt);
@@ -175,7 +175,7 @@ export function createApp(deps: Deps) {
       priceCalls: 0,
       spentFrom: spent,
     };
-    deps.store.putScan(scan);
+    await deps.store.putScan(scan);
     return c.json({ found: true, scanId: scan.id, candidates: names, dataSource: scan.dataSource, entitlement: entitlement(account, now()) });
   });
 
@@ -186,7 +186,7 @@ export function createApp(deps: Deps) {
     if (!body.success) return err(c, 400, "Type at least a few words for the item.");
     const spent = spendScan(account, now());
     if (!spent) return outOfScans(c);
-    deps.store.putAccount(account);
+    await deps.store.putAccount(account);
     const scan: ScanRecord = {
       id: randomUUID(),
       accountId: account.id,
@@ -197,7 +197,7 @@ export function createApp(deps: Deps) {
       priceCalls: 0,
       spentFrom: spent,
     };
-    deps.store.putScan(scan);
+    await deps.store.putScan(scan);
     return c.json({ scanId: scan.id, candidates: scan.candidates, dataSource: scan.dataSource, entitlement: entitlement(account, now()) });
   });
 
@@ -205,16 +205,16 @@ export function createApp(deps: Deps) {
 
   async function soldRows(keyword: string, days: number): Promise<{ rows: SoldRow[]; cached: boolean }> {
     const key = `${deps.sold.id}|${days}|${keyword.toLowerCase().replace(/\s+/g, " ").trim()}`;
-    const hit = deps.store.getCache(key);
+    const hit = await deps.store.getCache(key);
     if (hit && now().getTime() - hit.fetchedAt < ttl) return { rows: hit.rows, cached: true };
     const rows = await deps.sold.fetchSold({ keyword, lookbackDays: days });
-    deps.store.putCache(key, { rows, fetchedAt: now().getTime(), vendor: deps.sold.id });
+    await deps.store.putCache(key, { rows, fetchedAt: now().getTime(), vendor: deps.sold.id });
     return { rows, cached: false };
   }
 
   app.post("/v1/scans/:id/price", async (c) => {
     const account = c.get("account");
-    const scan = deps.store.getScan(c.req.param("id"));
+    const scan = await deps.store.getScan(c.req.param("id"));
     if (!scan || scan.accountId !== account.id) return err(c, 404, "Scan not found.");
     const body = z
       .object({ words: z.string().trim().min(3).max(120), wholeItem: z.boolean().optional() })
@@ -249,7 +249,7 @@ export function createApp(deps: Deps) {
     scan.lookbackDays = usedDays;
     scan.priceCalls += 1;
     if (deps.sold.dataSource === "mock") scan.dataSource = "mock";
-    deps.store.putScan(scan);
+    await deps.store.putScan(scan);
 
     return c.json({
       scanId: scan.id,
@@ -277,19 +277,20 @@ export function createApp(deps: Deps) {
     dataSource: s.dataSource,
   });
 
-  app.get("/v1/scans", (c) => {
+  app.get("/v1/scans", async (c) => {
     const limit = Math.min(200, Number(c.req.query("limit") ?? 50) || 50);
-    return c.json({ scans: deps.store.listScans(c.get("account").id, limit).map(summary) });
+    const rows = await deps.store.listScans(c.get("account").id, limit);
+    return c.json({ scans: rows.map(summary) });
   });
 
-  app.get("/v1/scans/:id", (c) => {
-    const s = deps.store.getScan(c.req.param("id"));
+  app.get("/v1/scans/:id", async (c) => {
+    const s = await deps.store.getScan(c.req.param("id"));
     if (!s || s.accountId !== c.get("account").id) return err(c, 404, "Scan not found.");
     return c.json({ ...summary(s), candidates: s.candidates, stats: s.stats ?? null, listings: s.listings ?? [], lookbackDays: s.lookbackDays ?? null });
   });
 
   app.patch("/v1/scans/:id", async (c) => {
-    const s = deps.store.getScan(c.req.param("id"));
+    const s = await deps.store.getScan(c.req.param("id"));
     if (!s || s.accountId !== c.get("account").id) return err(c, 404, "Scan not found.");
     const body = z
       .object({ tagPrice: z.number().min(0).max(100000), call: z.enum(["buy", "close_call", "pass", "not_enough_sales"]) })
@@ -297,14 +298,14 @@ export function createApp(deps: Deps) {
     if (!body.success) return err(c, 400, "Bad tag price or call.");
     s.tagPrice = body.data.tagPrice;
     s.call = body.data.call;
-    deps.store.putScan(s);
+    await deps.store.putScan(s);
     return c.json(summary(s));
   });
 
-  app.delete("/v1/scans/:id", (c) => {
-    const s = deps.store.getScan(c.req.param("id"));
+  app.delete("/v1/scans/:id", async (c) => {
+    const s = await deps.store.getScan(c.req.param("id"));
     if (!s || s.accountId !== c.get("account").id) return err(c, 404, "Scan not found.");
-    deps.store.deleteScan(s.id);
+    await deps.store.deleteScan(s.id);
     return c.json({ ok: true });
   });
 
@@ -317,7 +318,8 @@ export function createApp(deps: Deps) {
     let tx;
     try {
       tx = await deps.purchases.verify(body.data.signedTransaction);
-    } catch {
+    } catch (e) {
+      if (e instanceof PurchaseNotConfiguredError) return err(c, 503, "Purchases are not switched on at the server yet.");
       return err(c, 400, "That purchase could not be verified.");
     }
     if (!account.seenTransactions.includes(tx.transactionId)) {
@@ -328,7 +330,7 @@ export function createApp(deps: Deps) {
         const cur = account.subscription ? new Date(account.subscription.expiresAt).getTime() : 0;
         if (new Date(tx.expiresAt).getTime() > cur) account.subscription = { productId: tx.productId, expiresAt: tx.expiresAt };
       }
-      deps.store.putAccount(account);
+      await deps.store.putAccount(account);
     }
     return c.json({ entitlement: entitlement(account, now()) });
   });

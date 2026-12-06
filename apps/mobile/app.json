@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Resale Scanner",
+    "name": "2ndGlance",
     "slug": "resale-scanner",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.placeholder.resalescanner",
+      "bundleIdentifier": "com.gatheringmoss.resalescanner",
       "usesAppleSignIn": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -20,10 +20,20 @@
       "expo-router",
       "expo-secure-store",
       "expo-apple-authentication",
+      "expo-iap",
       [
         "expo-camera",
         {
           "cameraPermission": "The camera reads barcodes and takes the photo that names the item you are looking at. Photos are not kept after the scan."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "backgroundColor": "#EFE4CB",
+          "imageWidth": 200,
+          "resizeMode": "contain"
         }
       ]
     ],
@@ -31,14 +41,27 @@
       "typedRoutes": false
     },
     "extra": {
-      "apiUrl": "http://localhost:8787"
+      "apiUrl": "https://resale-scanner-server.vercel.app",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "87d931a9-68b4-4411-89a1-f1c7d2a444c3"
+      }
     },
     "web": {
       "bundler": "metro",
       "output": "single"
     },
     "android": {
-      "package": "com.placeholder.resalescanner"
-    }
+      "package": "com.gatheringmoss.resalescanner",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "icon": "./assets/icon.png"
   }
 }

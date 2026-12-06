@@ -7,7 +7,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test -w @rs/core && npm run test -w @rs/server",
+    "test": "npm run test -w @rs/core && npm run test -w @rs/server && npm run test -w @rs/mobile",
     "typecheck": "npm run typecheck -w @rs/core && npm run typecheck -w @rs/server && npm run typecheck -w @rs/mobile"
   },
   "devDependencies": {

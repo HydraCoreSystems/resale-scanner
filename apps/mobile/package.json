@@ -6,7 +6,8 @@
   "scripts": {
     "start": "expo start",
     "ios": "expo start --ios",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@expo-google-fonts/fraunces": "0.4.1",
@@ -20,10 +21,12 @@
     "expo-constants": "~58.0.15",
     "expo-font": "~58.0.11",
     "expo-haptics": "~58.0.7",
+    "expo-iap": "6.4.1",
     "expo-image-manipulator": "~58.0.16",
     "expo-linking": "~58.0.16",
     "expo-router": "~58.0.30",
     "expo-secure-store": "~58.0.2",
+    "expo-splash-screen": "~58.0.13",
     "expo-status-bar": "~58.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -33,6 +36,8 @@
     "react-native-web": "~0.21.4"
   },
   "devDependencies": {
-    "typescript": "^5.6.0"
+    "@types/react": "~19.3.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
   }
 }
