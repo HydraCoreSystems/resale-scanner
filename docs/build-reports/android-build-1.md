@@ -54,7 +54,7 @@ Play Console side: the service account needs access to the app (View financial d
 * app.json: version 1.0.0, android.versionCode 1. iOS build number untouched. The expo config version also becomes the iOS marketing version on the next iOS build, which is what the brief rules.
 * RECORD_AUDIO removed. Nothing in the app records audio (no recordAsync, no microphone use; the camera takes photos and reads barcodes). Set through expo-camera `recordAudioAndroid: false` and `blockedPermissions`.
 * SYSTEM_ALERT_WINDOW, READ_EXTERNAL_STORAGE and WRITE_EXTERNAL_STORAGE also blocked: Expo's template adds them, nothing in the app needs them, and Play asks about permissions it cannot see used.
-* Read from a real `expo prebuild --platform android` of this tree: the app declares CAMERA, INTERNET, VIBRATE. Libraries add more at merge (for example com.android.vending.BILLING from expo-iap); the verify step lists the final set from the AAB itself.
+* Read from a real Expo Android prebuild of this tree: the app declares CAMERA, INTERNET, VIBRATE. Libraries add more at merge (for example com.android.vending.BILLING from expo-iap); the verify step lists the final set from the AAB itself.
 * expo-iap is pinned to the Play store (`android.store: play`) so a release bundle cannot pick another store.
 * Signing: a local config plugin (`apps/mobile/plugins/withAndroidReleaseSigning.js`) points the release build at the upload keystore when CI provides it. No secret is in the repo.
 
