@@ -122,20 +122,41 @@ jobs:
       - name: Commit the verify output to the build report
         if: github.ref == 'refs/heads/claude/android-build-1'
         run: |
+          set -eu
+          aab=out/2ndglance-1.0.0-1.aab
+          note="$RUNNER_TEMP/verify-note.md"
           {
-            echo
             echo "## Verify output from GitHub Actions run ${GITHUB_RUN_ID} (commit ${GITHUB_SHA})"
+            echo
+            echo "AAB file name: $(basename "$aab")"
+            echo "AAB size in bytes: $(stat -c %s "$aab")"
+            echo "AAB sha256: $(sha256sum "$aab" | cut -d' ' -f1)"
             echo
             echo '```'
             cat out/verify-output.txt
             echo '```'
-          } > docs/build-reports/android-build-1-verify.md
+          } > "$note"
+          # The prebuild rewrites tracked files (apps/mobile/package.json), and git refuses to pull with a dirty tree
+          # (exit 128). Everything the build produced is already uploaded, so put the tracked files back first.
+          git reset --hard HEAD
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/build-reports/android-build-1-verify.md
-          git commit -m "Build report: AAB verify output from run ${GITHUB_RUN_ID}" || echo "nothing to commit"
-          git pull --rebase origin claude/android-build-1
-          git push origin HEAD:claude/android-build-1
+          for attempt in 1 2 3 4; do
+            git fetch --no-tags origin claude/android-build-1
+            git reset --hard FETCH_HEAD
+            mkdir -p docs/build-reports
+            cp "$note" docs/build-reports/android-build-1-verify.md
+            git add docs/build-reports/android-build-1-verify.md
+            git commit -m "Build report: AAB verify output from run ${GITHUB_RUN_ID}"
+            if git push origin HEAD:claude/android-build-1; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt was rejected, fetching again"
+            sleep $((attempt * 3))
+          done
+          echo "::error::Could not push the verify output after 4 attempts"
+          exit 1
 
       - name: Remove the keystore
         if: always()
