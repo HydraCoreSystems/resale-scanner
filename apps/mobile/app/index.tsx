@@ -147,7 +147,7 @@ export default function ScanScreen() {
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page, padding: layout.screenPad, justifyContent: "center", gap: layout.cardGap }}>
         <Text style={type.screenTitle}>Camera access</Text>
         <Text style={type.body}>The camera reads barcodes and takes the photo that names an item. Photos are not kept after the scan.</Text>
-        <Button label="Allow camera" onPress={() => void requestPermission()} />
+        <Button label="Continue" onPress={() => void requestPermission()} />
         <Button label="Type the item instead" kind="quiet" onPress={() => setTyping(true)} />
         {typing ? (
           <Card>
