@@ -2,18 +2,15 @@ import * as AppleAuthentication from "expo-apple-authentication";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { API_URL } from "./api";
+import { EXAMPLE, dataCopy } from "./data-copy";
 import GoogleButton from "./GoogleButton";
 import { GoogleSignInFailure, googleIdToken, realGoogleSignIn } from "./google-signin";
+import { fetchServerState, UNKNOWN_STATE, type ServerState } from "./server-state";
 import { useSession } from "./session";
 import { signInRoute } from "./signin-route";
 import { colors, radius, shadow, space, type } from "./theme";
-import { Button, Card, ErrorCard } from "./ui";
-
-const STEPS: { lead: string; rest: string }[] = [
-  { lead: "Name the item.", rest: "A photo, a barcode, or typed words." },
-  { lead: "See real sold prices.", rest: "The median and the range, from recorded sales." },
-  { lead: "Get the call.", rest: "Buy, Close call, or Pass at the tag price, after fees and shipping." },
-];
+import { Button, Card, ErrorCard, SamplePill, money } from "./ui";
 
 export default function SignIn() {
   const { signIn } = useSession();
@@ -22,6 +19,19 @@ export default function SignIn() {
   const [appleOk, setAppleOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lookAround, setLookAround] = useState(false);
+  const [server, setServer] = useState<ServerState>(UNKNOWN_STATE);
+
+  useEffect(() => {
+    void fetchServerState(API_URL).then(setServer);
+  }, []);
+
+  const copy = dataCopy(server.soldVerified);
+  const STEPS: { lead: string; rest: string }[] = [
+    { lead: "Name the item.", rest: "A photo, a barcode, or typed words." },
+    { lead: copy.stepTwoLead, rest: copy.stepTwoRest },
+    { lead: "Get the call.", rest: "Buy, Close call, or Pass at the tag price, after fees and shipping." },
+  ];
 
   useEffect(() => {
     if (provider === "apple") void AppleAuthentication.isAvailableAsync().then(setAppleOk);
@@ -68,6 +78,34 @@ export default function SignIn() {
     }
   };
 
+  if (lookAround) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
+        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 24 }}>
+          <Text style={type.screenTitle}>{EXAMPLE.title}</Text>
+          <SamplePill source="mock" style={{ marginTop: space.md }} />
+          <Text style={[type.small, { marginTop: space.md }]}>{EXAMPLE.banner}</Text>
+          <Card style={{ marginTop: space.lg, gap: space.sm }}>
+            <Text style={type.bodyStrong}>{EXAMPLE.itemName}</Text>
+            <Text style={type.small}>Middle sold price</Text>
+            <Text style={type.priceFigure}>{money(EXAMPLE.median)}</Text>
+            <Text style={type.body}>
+              Range {money(EXAMPLE.low)} to {money(EXAMPLE.high)}, from {EXAMPLE.saleCount} sales
+            </Text>
+            <Text style={type.body}>
+              {EXAMPLE.tagLabel} {money(EXAMPLE.tagPrice)}. Call: {EXAMPLE.callLabel}
+            </Text>
+          </Card>
+          <Text style={[type.body, { marginTop: space.lg }]}>{EXAMPLE.explain}</Text>
+          <Text style={[type.small, { marginTop: space.md }]}>{EXAMPLE.limits}</Text>
+          <View style={{ marginTop: space.xl }}>
+            <Button label="Back to sign in" onPress={() => setLookAround(false)} />
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: height * 0.12 - 40 > 0 ? height * 0.12 - 40 : 12 }}>
@@ -81,7 +119,7 @@ export default function SignIn() {
         </View>
         <Text style={[type.wordmark, { marginTop: space.lg }]}>2ndGlance</Text>
         <Text style={[type.body, { color: colors.muted, marginTop: space.md }]}>
-          Photograph or scan an item. See what it actually sold for, and whether the tag price leaves you a profit.
+          {copy.intro}
         </Text>
         <View style={{ alignSelf: "flex-start", marginTop: space.lg, backgroundColor: colors.freePill, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14 }}>
           <Text style={type.freePillText}>Your first 5 scans are free. No card needed.</Text>
@@ -112,6 +150,7 @@ export default function SignIn() {
               onPress={withApple}
             />
           ) : null}
+          <Button label="Look around first" kind="quiet" onPress={() => setLookAround(true)} />
           {__DEV__ ? <Button label="Dev sign in (test builds only)" kind="quiet" onPress={dev} busy={busy} /> : null}
         </View>
 

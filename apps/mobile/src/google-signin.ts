@@ -23,7 +23,7 @@ export class GoogleSignInFailure extends Error {
 
 /** Returns the Google ID token, or throws GoogleSignInFailure with plain words. A cancelled sheet has cancelled set. */
 export async function googleIdToken(api: GoogleSignInApi, webClientId: string = GOOGLE_WEB_CLIENT_ID): Promise<string> {
-  if (!webClientId) throw new GoogleSignInFailure("Sign in with Google is not set up in this build yet.");
+  if (!webClientId) throw new GoogleSignInFailure("Sign in with Google is not set up in this version of the app. Check Google Play for an update, then try again. You can still look around without signing in.");
   try {
     api.configure({ webClientId });
     await api.hasPlayServices();
