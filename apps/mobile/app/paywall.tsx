@@ -1,7 +1,9 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, Text, View } from "react-native";
-import { api } from "../src/api";
+import { API_URL, api } from "../src/api";
+import { dataCopy } from "../src/data-copy";
+import { fetchServerState, UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { platformCopy } from "../src/platform-copy";
 import { PRODUCT_ANNUAL } from "../src/products";
 import { purchases, type StoreProduct } from "../src/purchases";
@@ -9,8 +11,8 @@ import { useSession } from "../src/session";
 import { colors, layout, radius, space, type } from "../src/theme";
 import { Button, Card, CheckMark, ErrorCard } from "../src/ui";
 
-const BENEFITS = [
-  "Real sold prices, not asking prices.",
+const benefits = (soldVerified: boolean) => [
+  dataCopy(soldVerified).paywallBenefit,
   "A clear call at the tag price, after fees and shipping.",
   "Your scan history, saved for the register.",
 ];
@@ -23,10 +25,16 @@ export default function Paywall() {
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [server, setServer] = useState<ServerState>(UNKNOWN_STATE);
 
   useEffect(() => {
     void purchases.products().then(setProducts);
+    void fetchServerState(API_URL).then(setServer);
   }, []);
+
+  // The server says when it cannot yet save purchases safely. Buying is closed then, before any charge happens.
+  const storeKey = Platform.OS === "android" ? "google" : "apple";
+  const purchasesClosed = !server.purchasesOpen[storeKey];
 
   const buy = async (id: string) => {
     setError(null);
@@ -70,7 +78,7 @@ export default function Paywall() {
       <Text style={[type.body, { color: colors.muted, marginTop: space.sm }]}>{entitlement?.totalRemaining ?? 0} scans left right now.</Text>
 
       <View style={{ marginTop: space.xl, gap: space.md }}>
-        {BENEFITS.map((b) => (
+        {benefits(server.soldVerified).map((b) => (
           <View key={b} style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
             <CheckMark />
             <Text style={[type.body, { flex: 1 }]}>{b}</Text>
@@ -79,6 +87,14 @@ export default function Paywall() {
       </View>
 
       <ErrorCard message={error} style={{ marginTop: space.xxl }} />
+      {purchasesClosed ? (
+        <Card style={{ marginTop: space.xxl }}>
+          <Text style={type.bodyStrong}>Buying is not open yet</Text>
+          <Text style={[type.small, { marginTop: 6 }]}>
+            Purchases are paused while we finish setting up saved history, so nothing is charged. Your free scans still work. Check back soon.
+          </Text>
+        </Card>
+      ) : null}
 
       <View style={{ marginTop: space.xxl, gap: layout.cardGap }}>
         {products.map((p) => {
@@ -103,13 +119,13 @@ export default function Paywall() {
               <Text style={type.bodyStrong}>{p.title}</Text>
               <Text style={[type.priceFigure, { marginTop: 6 }]}>{p.priceText}</Text>
               <Text style={[type.small, { marginTop: 6 }]}>{p.detail}</Text>
-              <Button label="Buy" onPress={() => void buy(p.id)} busy={busyId === p.id} disabled={busyId !== null} style={{ marginTop: space.lg }} />
+              <Button label="Buy" onPress={() => void buy(p.id)} busy={busyId === p.id} disabled={busyId !== null || purchasesClosed} style={{ marginTop: space.lg }} />
             </Card>
           );
         })}
       </View>
 
-      <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null} style={{ marginTop: space.sm + 6 }} />
+      <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null || purchasesClosed} style={{ marginTop: space.sm + 6 }} />
 
       <View style={{ marginTop: space.lg, gap: space.xs }}>
         <Text style={[type.caption, { lineHeight: 18 }]}>

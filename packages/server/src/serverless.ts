@@ -3,6 +3,7 @@ import { createApp } from "./app";
 import { AppleIdentityVerifier, DevIdentityVerifier, GoogleIdentityVerifier, Sessions, UnconfiguredGoogleVerifier } from "./auth";
 import { MockGooglePlayVerifier, createGooglePlayVerifier } from "./google-play";
 import { createStore } from "./durable-store";
+import { buildStatus } from "./health";
 import { CompSniper } from "./providers/compsniper";
 import { MockBarcode, MockNaming, MockSold } from "./providers/mock";
 import { SerpApiLens } from "./providers/serpapi";
@@ -49,7 +50,7 @@ export function createServerlessApp() {
       : new DevIdentityVerifier();
   const googlePlay =
     env.APPLE_BUNDLE_ID || env.GOOGLE_PLAY_PACKAGE_NAME ? createGooglePlayVerifier(env) : new MockGooglePlayVerifier();
-  const { store } = createStore(env, log, { filePath: env.DATA_FILE });
+  const { store, durable } = createStore(env, log, { filePath: env.DATA_FILE });
   const secret = env.SESSION_SECRET || randomBytes(32).toString("hex");
 
   return createApp({
@@ -60,6 +61,7 @@ export function createServerlessApp() {
     identity,
     googleIdentity,
     googlePlay,
+    status: buildStatus(env, durable),
     sessions: new Sessions(secret),
     purchases,
   });

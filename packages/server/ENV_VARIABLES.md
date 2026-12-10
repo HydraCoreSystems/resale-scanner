@@ -40,3 +40,20 @@ GOOGLE_PLAY_SERVICE_ACCOUNT_KEY=      # service account private key (PEM). Liter
 * Local development (no APPLE_BUNDLE_ID and no Google values): `dev:<name>` tokens and mock purchases work on the Google routes too.
 * A Google account is keyed on the Google subject under its own key (`rs:google:<sub>`). It is never the same account as an Apple one.
 * Play Console must grant the service account access to the app (View financial data and Manage orders and subscriptions), and the Google Play Android Developer API must be enabled in the Google Cloud project that owns the service account.
+
+# Retention fixes (December 10, 2026): what GET /health reports and what each value does
+
+`GET /health` now answers `ok` plus the state below. It carries no secret values and no user data. "configured" means the values are present. It does not prove the vendor accepts them.
+
+```
+SERPAPI_KEY=                 # photo naming goes live when set. Unset: built in sample naming
+COMPSNIPER_KEY=              # sold prices go live when set. Unset: built in sample sold data
+SOLD_DATA_VERIFIED=          # set to exactly 1 ONLY after the hand checks in docs/build-reports/retention-1.md pass.
+                             # Until then the app never calls the numbers real recorded sales
+UPSTASH_REDIS_REST_URL=      # durable history. Or KV_REST_API_URL
+UPSTASH_REDIS_REST_TOKEN=    # durable history. Or KV_REST_API_TOKEN
+```
+
+* Durability guard: in production (APPLE_BUNDLE_ID set) with no durable store, a configured purchase verifier is refused with 503 and grants nothing, and `/health` reports `purchasesOpen` false so the app closes its Buy buttons. Free scans keep working.
+* Barcode naming has no key. It is live unless `USE_MOCK_BARCODE=1`.
+* `providers.soldVerified` is true only when `COMPSNIPER_KEY` is set AND `SOLD_DATA_VERIFIED=1`.

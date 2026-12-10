@@ -8,6 +8,7 @@ import { MockBarcode, MockNaming, MockSold } from "./providers/mock";
 import { SerpApiLens } from "./providers/serpapi";
 import { UpcItemDb } from "./providers/upcitemdb";
 import { createStore } from "./durable-store";
+import { buildStatus } from "./health";
 import { createPurchaseVerifier, MockPurchaseVerifier } from "./subscriptions";
 
 const env = process.env;
@@ -30,7 +31,7 @@ const googleIdentity = env.GOOGLE_WEB_CLIENT_ID
     ? new UnconfiguredGoogleVerifier()
     : new DevIdentityVerifier();
 const googlePlay = env.APPLE_BUNDLE_ID || env.GOOGLE_PLAY_PACKAGE_NAME ? createGooglePlayVerifier(env) : new MockGooglePlayVerifier();
-const { store } = createStore(env, log, { filePath: env.DATA_FILE });
+const { store, durable } = createStore(env, log, { filePath: env.DATA_FILE });
 
 const secret = env.SESSION_SECRET || randomBytes(32).toString("hex");
 if (!env.SESSION_SECRET) log("SESSION_SECRET not set: using a random one, sessions end when the server restarts.");
@@ -50,6 +51,7 @@ const app = createApp({
   identity,
   googleIdentity,
   googlePlay,
+  status: buildStatus(env, durable),
   sessions: new Sessions(secret),
   purchases,
 });

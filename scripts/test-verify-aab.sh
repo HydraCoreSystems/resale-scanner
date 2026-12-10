@@ -62,6 +62,26 @@ tn "huge manifest, not flagged debuggable" is_debuggable "$BIGM"
 n=0; for i in $(seq 1 10); do if signature_verified "$big"; then n=$((n+1)); fi; done
 t "10 repeats of the long check all pass" test "$n" -eq 10
 
+# --- app code checks (client ID domain present, expected ID present, truth labels present). Fixtures are plain files.
+tmpd="$(mktemp -d)"
+printf 'xx Sample data yy Not real sales zz 123456789-abcdef.apps.googleusercontent.com qq' > "$tmpd/good.js"
+printf 'xx Sample data yy Not real sales zz no client id here' > "$tmpd/noid.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com only' > "$tmpd/nolabels.js"
+: > "$tmpd/empty.js"
+t  "app code with the client ID passes"              app_code_checks "$tmpd/good.js" ""
+t  "app code with the exact expected ID passes"      app_code_checks "$tmpd/good.js" "123456789-abcdef.apps.googleusercontent.com"
+tn "app code without a client ID domain fails"      app_code_checks "$tmpd/noid.js" ""
+tn "a different expected ID fails"                  app_code_checks "$tmpd/good.js" "999999999-zzzzzz.apps.googleusercontent.com"
+tn "missing truth labels fail"                      app_code_checks "$tmpd/nolabels.js" ""
+tn "empty app code fails"                           app_code_checks "$tmpd/empty.js" ""
+out="$(app_code_checks "$tmpd/good.js" "123456789-abcdef.apps.googleusercontent.com")"
+tn "the full client ID is never printed"            has '123456789-abcdef' "$out"
+t  "only the masked ID is printed"                  has '123456\.\.\.\.apps\.googleusercontent\.com' "$out"
+# stress: a 20 MB bundle with the ID at the very start, read by a grep that stops at the first match
+{ printf 'Sample data Not real sales 123456789-abcdef.apps.googleusercontent.com '; head -c 20000000 /dev/zero | tr '\0' 'x'; } > "$tmpd/big.js"
+t  "20 MB bundle, ID first"                         app_code_checks "$tmpd/big.js" "123456789-abcdef.apps.googleusercontent.com"
+rm -rf "$tmpd"
+
 # --- the rule itself: no grep -q on the receiving end of a pipe anywhere in the verify script
 tn "no pipe into grep -q in verify-aab.sh" bash -c "grep -En '\\|[[:space:]]*grep[[:space:]]+-[A-Za-z]*q' '$here/verify-aab.sh' | grep -v '^[0-9]*:[[:space:]]*#' | grep -q ."
 

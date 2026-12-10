@@ -7,6 +7,7 @@ import { PurchaseUnavailableError, type GooglePlayVerifier } from "./google-play
 import { pickCandidates } from "./naming";
 import type { BarcodeProvider, NamingProvider, SoldProvider } from "./providers/types";
 import { VendorError } from "./providers/types";
+import type { ServerStatus } from "./health";
 import { entitlement, refundScan, spendScan } from "./quota";
 import { PurchaseNotConfiguredError, packScans, type PurchaseVerifier, type VerifiedTransaction } from "./subscriptions";
 import type { Account, ScanRecord, Store } from "./store";
@@ -23,6 +24,12 @@ export interface Deps {
   purchases: PurchaseVerifier;
   /** Google Play purchase verification. Left out, the Google Play route answers 503 and grants nothing. */
   googlePlay?: GooglePlayVerifier;
+  /**
+   * What the server can say about its own state, shown on GET /health. Also the durability guard: with a real
+   * verifier configured but history held only in memory, purchases are refused so nobody pays into a store that
+   * a cold start wipes. Left out (tests, local runs), nothing is guarded and /health says only ok.
+   */
+  status?: ServerStatus;
   now?: () => Date;
   cacheTtlMs?: number;
 }
@@ -59,7 +66,12 @@ export function createApp(deps: Deps) {
     seenTransactions: [],
   });
 
-  app.get("/health", (c) => c.json({ ok: true }));
+  app.get("/health", (c) => c.json(deps.status ?? { ok: true }));
+
+  const PAUSED = "Purchases are paused while the server finishes setting up saved history. Nothing was granted.";
+  /** True when a real purchase verifier is on but history would only live in memory. */
+  const purchasesPaused = (store: "apple" | "google") =>
+    !!deps.status && deps.status.store === "memory" && deps.status.purchases[store] === "configured";
 
   app.post("/v1/auth/apple", async (c) => {
     const body = z.object({ identityToken: z.string().min(5) }).safeParse(await c.req.json().catch(() => null));
@@ -357,6 +369,7 @@ export function createApp(deps: Deps) {
     const account = c.get("account");
     const body = z.object({ signedTransaction: z.string().min(5) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Missing purchase receipt.");
+    if (purchasesPaused("apple")) return err(c, 503, PAUSED);
     let tx;
     try {
       tx = await deps.purchases.verify(body.data.signedTransaction);
@@ -374,6 +387,7 @@ export function createApp(deps: Deps) {
     const body = z.object({ productId: z.string().min(3).max(100), purchaseToken: z.string().min(5).max(4096) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Missing purchase receipt.");
     if (!deps.googlePlay) return err(c, 503, "Purchases are not switched on at the server yet.");
+    if (purchasesPaused("google")) return err(c, 503, PAUSED);
     let tx;
     try {
       tx = await deps.googlePlay.verify(body.data.productId, body.data.purchaseToken);

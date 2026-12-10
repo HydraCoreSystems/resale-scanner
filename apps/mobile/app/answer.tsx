@@ -104,7 +104,7 @@ export default function Answer() {
       <View style={[pad, { paddingTop: space.lg }]}>
         <Card style={{ padding: space.xxl, alignItems: "center" }}>
           <ActivityIndicator color={colors.accent} size="large" />
-          <Text style={[type.body, { marginTop: space.lg }]}>Finding recorded sales...</Text>
+          <Text style={[type.body, { marginTop: space.lg }]}>Finding sold prices...</Text>
         </Card>
       </View>
     );
