@@ -33,6 +33,13 @@ Branch claude/retention-1, cut from origin v1-build at d32cc6f. Written December
 2. Verify script tests: 32 passing.
 3. Hosted bundle rebuilt in the six file shape and loaded from a clean copy of the six files: /health answered 200 with the new body.
 
+## Finished bundle check (run 48533123212, saved in retention-1-verify.md)
+
+1. Package com.gatheringmoss.resalescanner, versionCode 2, versionName 1.0.0, not debuggable, RECORD_AUDIO not declared, signed with the upload key (SHA-1 matches), AAB CHECK: PASS.
+2. The Google web client ID IS now in the app code of the finished bundle (checked against the repo variable, printed masked). This is the defect the December 10 audit found in 1.0.0. The repo variable GOOGLE_WEB_CLIENT_ID is set, because the new guard step passed.
+3. The bundle is 80,306,220 bytes, sha256 ee5b380e7cafe29c7f3daadc45cd4b946c67753e798c075998c71f747474d7da. It is a pull request build, so it is the merge of this branch into v1-build. Nothing was uploaded to Play.
+4. Still open for this bundle: a real phone run, and the server it talks to must have the December 6 code live and the same client ID set.
+
 ## Hand check table for sold data (empty until real keys exist)
 
 Record one entry per proof item, in this form: item, route (photo, barcode or typed), date checked, median shown, sale count, hand check result. No entries yet.
@@ -49,7 +56,7 @@ Procedure once the desk sets SERPAPI_KEY and COMPSNIPER_KEY: pick real items, sc
 
 ## Not proved, and the one step that unblocks each
 
-1. Sign in with Google end to end: needs the repo variable set, then a workflow run on this branch, then the server redeployed.
+1. Sign in with Google end to end: the bundle now carries the client ID (proved above). Still needs the server redeployed with the new code and GOOGLE_WEB_CLIENT_ID set there, the two Android OAuth clients in Google Cloud, then a phone run.
 2. Real sold data: needs vendor keys set, then the hand checks above.
 3. Durable history after cold start and redeploy: needs the Upstash or KV values set, then /health showing store durable and a scan still present after a redeploy.
 4. Paid purchase granted once, restore, reinstall: needs the Play service account chain, then a license tester run on a phone.
