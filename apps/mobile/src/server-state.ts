@@ -13,22 +13,25 @@ export interface ServerState {
   /** True when the server says it has no sold price data or is still setting up. Scanning is not offered a promise then. */
   dataUnavailable: boolean;
   known: boolean;
+  /** True when a server answered at all. An older server answering only ok true is answered but not known, never "could not reach". */
+  answered: boolean;
   /** Scans are promised only when the server is ready, sold data is live and the desk has verified it. */
   scansOpen: boolean;
   /** Restore and the sync of earlier purchases for existing buyers: needs a ready server, not a verified purchase chain. */
   restoreOpen: boolean;
 }
 
-export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, scansOpen: false, restoreOpen: false };
+export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: false };
 
 export function interpretHealth(body: unknown): ServerState {
-  if (!body || typeof body !== "object") return UNKNOWN_STATE;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ...UNKNOWN_STATE, answered: true };
   const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
   const soldVerified = b.providers?.soldVerified === true;
   const dataUnavailable = b.ready === false || b.providers?.sold === "unavailable";
-  const known = !!b.providers || !!open;
-  const scansOpen = known && soldVerified && !dataUnavailable;
+  const known = [b.providers, open].some((value) => value != null && typeof value === "object" && !Array.isArray(value));
+  // Ready must be exactly true. A missing ready, or the word true as text, is closed.
+  const scansOpen = known && b.ready === true && soldVerified && b.providers?.sold === "live";
   return {
     soldVerified,
     purchasesOpen: {
@@ -37,8 +40,9 @@ export function interpretHealth(body: unknown): ServerState {
     },
     dataUnavailable,
     known,
+    answered: true,
     scansOpen,
-    restoreOpen: known && b.ready !== false,
+    restoreOpen: known && b.ready === true,
   };
 }
 
@@ -46,12 +50,36 @@ export async function fetchServerState(apiUrl: string, doFetch: typeof fetch = f
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${apiUrl.replace(/\/+$/, "")}/health`, { signal: ctl.signal });
-    if (!res.ok) return UNKNOWN_STATE;
-    return interpretHealth(await res.json());
+    const res = await doFetch(`${apiUrl.replace(/\/+$/, "")}/health`, { signal: ctl.signal, headers: { "Cache-Control": "no-cache" } });
+    // A server that answers with an error was reached. Only silence is unreachable.
+    if (!res.ok) return { ...UNKNOWN_STATE, answered: true };
+    const body = await res.json().catch(() => null);
+    return body && typeof body === "object" ? interpretHealth(body) : { ...UNKNOWN_STATE, answered: true };
   } catch {
     return UNKNOWN_STATE;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Only the newest started check can authorize a request or supply the displayed state. */
+export function createServerCheck(fetchState: () => Promise<ServerState>) {
+  let generation = 0;
+  let latest: Promise<ServerState>;
+  let current: ServerState = UNKNOWN_STATE;
+  return {
+    async recheck(): Promise<ServerState> {
+      const id = ++generation;
+      current = UNKNOWN_STATE;
+      latest = fetchState().then((state) => {
+        if (id !== generation) return latest;
+        current = { ...state };
+        return current;
+      });
+      return latest;
+    },
+    isCurrent(state: ServerState): boolean {
+      return state === current;
+    },
+  };
 }

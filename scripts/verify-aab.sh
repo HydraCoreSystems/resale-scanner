@@ -72,6 +72,10 @@ file_has() { # file_has <literal> <file>   true when the literal text is somewhe
   grep -aqF -- "$1" "$2"
 }
 
+file_has_re() { # file_has_re <regex> <file>   case insensitive regex match somewhere in the file. Reads the file, no pipe.
+  grep -aqEi -- "$1" "$2"
+}
+
 GOOGLE_DOMAIN=".apps.googleusercontent.com"
 
 masked_client_id() { # first six characters, then the Google domain. The rest is never printed.
@@ -95,25 +99,39 @@ app_code_checks() {
       printf 'FAIL  %s\n' "the expected Google web client ID ($(masked_client_id "$want")) is NOT in the app code"; rc=1
     fi
   fi
-  # Fixed store prices must never be in the app code. Prices come only from the store.
-  if file_has '$9.99' "$f" || file_has '$79.99' "$f" || file_has '$2.99' "$f"; then
+  # Fixed store prices must never be in the app code. Prices come only from the store. A store price is dollars and
+  # cents ($4.99, $19.99), in any amount, not just the three that were checked before. The settings copy the app ships
+  # names ranges without cents ("Between $0 and $500.", "Between $0 and $10,000."), so a plain dollar sign or a round
+  # number is not a price and does not fail this check.
+  local price_re='(\$[[:space:]]*[0-9][0-9,]*\.[0-9]{2}|[0-9][0-9,]*\.[0-9]{2,}[[:space:]]+dollars?\b|[0-9][0-9,]*[[:space:]]+dollars?[[:space:]]+(and[[:space:]]+)?[0-9]+[[:space:]]+cents?\b)'
+  if file_has_re "$price_re" "$f"; then
     printf 'FAIL  %s\n' "a fixed store price is in the app code"; rc=1
   else
     printf 'PASS  %s\n' "no fixed store price is in the app code"
   fi
-  if file_has "Best value" "$f"; then
+  if file_has_re 'best[[:space:]-]+value' "$f"; then
     printf 'FAIL  %s\n' "the Best value badge is still in the app code"; rc=1
   else
     printf 'PASS  %s\n' "no Best value badge in the app code"
   fi
   # Claims and test code that must not ship while real sold data, the purchase chain and durable storage are unproved.
+  # The literal list stays case sensitive on purpose: the app ships an honest sentence, "The server sent sample data",
+  # which a case insensitive "Sample data" check would wrongly fail.
   local bad
-  for bad in "MockPurchaseClient" "localhost:8787" "Test build, no price" "Sample data" "Not real sales" "Dev sign in" "dev:phil" "Example only" \
-             "See real sold prices" "actually sold for" "from recorded sales" "Based on sold listings" "Buying is not open yet"; do
+  for bad in "MockPurchaseClient" "localhost:8787" "example.invalid" "Test build, no price" "Sample data" "Not real sales" "Dev sign in" "dev:phil" "Example only" \
+             "See real sold prices" "real sold prices" "actually sold for" "from recorded sales" "recorded sales" "Based on sold listings" "mock sold" "Buying is not open yet"; do
     if file_has "$bad" "$f"; then
       printf 'FAIL  %s\n' "forbidden text is in the app code: $bad"; rc=1
     fi
   done
+  if file_has_re 'real[[:space:]]*sold[[:space:]]*prices|recorded[[:space:]]*sales|mock[[:space:]_-]*(sold|naming|barcode|purchase)' "$f"; then
+    printf 'FAIL  %s\n' "forbidden sales claim or mock name is in the app code"; rc=1
+  fi
+  # A free scan offered as a promise ("Get a free scan") is an unproved claim. The counted copy the app ships is honest
+  # and is not banned: "5 free scans in total" and "Free scans: 3" report specific allowances.
+  if file_has_re 'free[[:space:]-]+scan\b|\b(get|claim|start[[:space:]]+with|try|unlock|enjoy|receive|includes?|with|offer(s|ed)?)[[:space:]]+free[[:space:]-]+scans\b|\bfree[[:space:]-]+scans[[:space:]]+(today|now|available|included|for[[:space:]]+everyone)\b' "$f"; then
+    printf 'FAIL  %s\n' "forbidden text is in the app code: free scan"; rc=1
+  fi
   if [ "$rc" -eq 0 ]; then printf 'PASS  %s\n' "no unproved claim, sample data label, mock purchase client or localhost address is in the app code"; fi
   return "$rc"
 }
@@ -168,6 +186,8 @@ main() {
   if has 'android\.permission\.RECORD_AUDIO' "$perms"; then bad "RECORD_AUDIO is declared and the app does not record audio"; else ok "RECORD_AUDIO is not declared"; fi
   if has 'android\.permission\.USE_BIOMETRIC|android\.permission\.USE_FINGERPRINT' "$perms"; then bad "a biometric permission is declared and the app has no biometric feature"; else ok "no biometric or fingerprint permission is declared"; fi
   if has 'android\.permission\.VIBRATE' "$perms"; then bad "VIBRATE is declared and the app has no vibration feature"; else ok "VIBRATE is not declared"; fi
+
+  if has 'android\.permission\.ACCESS_NETWORK_STATE' "$perms"; then bad "ACCESS_NETWORK_STATE is declared"; else ok "ACCESS_NETWORK_STATE is not declared"; fi
 
   echo "== Signature =="
   local signer cert

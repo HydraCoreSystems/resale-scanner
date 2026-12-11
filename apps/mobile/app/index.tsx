@@ -1,10 +1,12 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImageManipulator from "expo-image-manipulator";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { AppState, Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ApiError, api } from "../src/api";
+import { serverCheck, ApiError, api } from "../src/api";
+import type { ServerState } from "../src/server-state";
+import { ifScansOpen, scansClosedCopy } from "../src/server-gate";
 import { useSession } from "../src/session";
 import { WORDS_MAX, wordsCount, wordsProblem } from "../src/words";
 import { colors, layout, opacity, radius, space, type } from "../src/theme";
@@ -66,7 +68,29 @@ export default function ScanScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [typing, setTyping] = useState(false);
+  const [server, setServer] = useState<ServerState | null>(null);
   const camera = useRef<CameraView>(null);
+
+  // Rechecked every time this screen is entered, never carried over from sign in or an earlier visit.
+  // Null means the check has not answered yet, and that is closed too. A saved session changes nothing here.
+  const recheck = useCallback(async () => {
+    const next = await serverCheck.recheck();
+    setServer((previous) => serverCheck.isCurrent(next) ? next : previous);
+    return next;
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      const refresh = () => {
+        setServer(null);
+        void recheck();
+      };
+      refresh();
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") refresh();
+      });
+      return () => subscription.remove();
+    }, [recheck]),
+  );
   const lastCode = useRef<string>("");
 
   const fail = useCallback(
@@ -83,14 +107,19 @@ export default function ScanScreen() {
   const goConfirm = (scanId: string, solid: boolean) => router.push({ pathname: "/confirm", params: { scanId, solid: solid ? "1" : "0" } });
 
   const takePhoto = async () => {
-    if (busy || !camera.current) return;
+    if (busy || !camera.current || !server?.scansOpen) return;
     setBusy(true);
     setNotice(null);
     try {
-      const shot = await camera.current.takePictureAsync({ quality: 0.8, skipProcessing: false });
-      if (!shot?.uri) throw new Error("The camera did not return a photo.");
-      const b64 = await shrinkToLimit(shot.uri);
-      const r = await api.scanPhoto(b64, "image/jpeg");
+      // Fresh check before the camera even fires, so no photo is taken for, or sent to, a closed server.
+      const gated = await ifScansOpen(recheck, async (state) => {
+        if (!serverCheck.isCurrent(state) || !camera.current) throw new Error(scansClosedCopy(state));
+        const shot = await camera.current.takePictureAsync({ quality: 0.8, skipProcessing: false });
+        if (!shot?.uri) throw new Error("The camera did not return a photo.");
+        return api.scanPhoto(state, await shrinkToLimit(shot.uri), "image/jpeg");
+      });
+      if (!gated.sent) return;
+      const r = gated.value;
       setEntitlement(r.entitlement);
       goConfirm(r.scanId, !r.nothingSolid);
     } catch (e) {
@@ -101,12 +130,17 @@ export default function ScanScreen() {
   };
 
   const onCode = async (data: string) => {
-    if (busy || data === lastCode.current) return;
+    if (busy || data === lastCode.current || !server?.scansOpen) return;
     lastCode.current = data;
     setBusy(true);
     setNotice(null);
     try {
-      const r = await api.scanBarcode(data);
+      const gated = await ifScansOpen(recheck, (state) => api.scanBarcode(state, data));
+      if (!gated.sent) {
+        lastCode.current = "";
+        return;
+      }
+      const r = gated.value;
       setEntitlement(r.entitlement);
       if (!r.found) {
         setNotice(r.message);
@@ -128,10 +162,13 @@ export default function ScanScreen() {
       setNotice(problem);
       return;
     }
+    if (!server?.scansOpen) return;
     setBusy(true);
     setNotice(null);
     try {
-      const r = await api.scanText(typed.trim());
+      const gated = await ifScansOpen(recheck, (state) => api.scanText(state, typed.trim()));
+      if (!gated.sent) return;
+      const r = gated.value;
       setEntitlement(r.entitlement);
       goConfirm(r.scanId, true);
     } catch (e) {
@@ -142,13 +179,32 @@ export default function ScanScreen() {
   };
 
 
+  // Closed comes before the camera and before any permission ask. History, settings and balances stay reachable.
+  if (!server?.scansOpen) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.page, padding: layout.screenPad, justifyContent: "center", gap: layout.cardGap }}>
+        <Text style={type.screenTitle}>Scanning is paused</Text>
+        <Text style={type.body}>{server === null ? "Checking the service. No scan is sent and nothing is charged while this checks." : scansClosedCopy(server)}</Text>
+        <Button label="Check again" onPress={() => { setServer(null); void recheck(); }} />
+        <View style={{ flexDirection: "row", gap: space.md }}>
+          <Button label="History" kind="quiet" onPress={() => router.push("/history")} style={{ flex: 1 }} />
+          <Button label="Settings" kind="quiet" onPress={() => router.push("/settings")} style={{ flex: 1 }} />
+          <Button label="Scans" kind="quiet" onPress={() => router.push("/paywall")} style={{ flex: 1 }} />
+        </View>
+        <ErrorCard message={notice} />
+      </SafeAreaView>
+    );
+  }
   if (!permission) return <View style={{ flex: 1, backgroundColor: colors.page }} />;
   if (!permission.granted) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page, padding: layout.screenPad, justifyContent: "center", gap: layout.cardGap }}>
         <Text style={type.screenTitle}>Camera access</Text>
-        <Text style={type.body}>The camera reads barcodes and takes the photo that names an item. A photo goes to an image matching service for one scan and is not saved in your account.</Text>
-        <Button label="Continue" onPress={() => void requestPermission()} />
+        <Text style={type.body}>The camera reads barcodes and takes the photo that names an item. When scanning is open, photos for scans go to an image matching service. They are not saved in your account.</Text>
+        <Button label="Continue" onPress={() => void ifScansOpen(recheck, async (state) => {
+          if (!serverCheck.isCurrent(state)) return;
+          await requestPermission().catch(fail);
+        })} />
         {permission.canAskAgain === false ? (
           <Button label="Open phone settings" kind="quiet" onPress={() => void Linking.openSettings().catch(() => {})} />
         ) : null}

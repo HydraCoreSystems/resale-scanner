@@ -1,18 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { DevIdentityVerifier, Sessions } from "../src/auth";
 import { pickCandidates, cleanTitle } from "../src/naming";
 import { MockBarcode, MockNaming, MockSold } from "../src/providers/mock";
 import { VendorError, type NamingProvider } from "../src/providers/types";
+import { buildStatus, type ServerStatus } from "../src/health";
 import { FileStore } from "../src/store";
 import { MockPurchaseVerifier } from "../src/subscriptions";
 
-function setup(over: { naming?: NamingProvider } = {}) {
+function setup(over: { naming?: NamingProvider; status?: ServerStatus } = {}) {
+  const store = new FileStore();
+  const naming = over.naming ?? new MockNaming();
+  const barcode = new MockBarcode();
+  const sold = new MockSold();
   const app = createApp({
-    store: new FileStore(),
-    naming: over.naming ?? new MockNaming(),
-    barcode: new MockBarcode(),
-    sold: new MockSold(),
+    store, naming, barcode, sold,
+    status: over.status,
     identity: new DevIdentityVerifier(),
     sessions: new Sessions("test-secret-test-secret-test-secret"),
     purchases: new MockPurchaseVerifier(),
@@ -26,7 +29,7 @@ function setup(over: { naming?: NamingProvider } = {}) {
     return { status: res.status, json: (await res.json()) as any };
   };
   const login = async (name = "phil") => (await call("/v1/auth/apple", { body: { identityToken: `dev:${name}` } })).json.token as string;
-  return { call, login };
+  return { call, login, store, naming, barcode, sold };
 }
 
 const jpegBytes = (n: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, 7)]);
@@ -166,5 +169,59 @@ describe("api flow", () => {
     const scan = await call("/v1/scans/text", { body: { words: "pyrex 443 bowl set" }, token });
     for (let i = 0; i < 4; i++) expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(200);
     expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(429);
+  });
+});
+
+describe("hosted scan authorization", () => {
+  const hosted = () => buildStatus({ COMPSNIPER_KEY: "fixture", SOLD_DATA_VERIFIED: "1" }, true, { hosted: true, sessionSecret: true });
+  const routes = [
+    ["photo", photo],
+    ["barcode", { code: "012345678905" }],
+    ["text", { words: "Pyrex Butterprint" }],
+    ["price", { words: "Sony WH1000XM4 headphones" }],
+  ] as const;
+
+  it.each(routes)("blocks %s before any spend, provider call, or scan write", async (route, body) => {
+    const status = hosted();
+    const { call, login, store, naming, barcode, sold } = setup({ status });
+    const token = await login();
+    const initial = await call("/v1/scans/text", { body: { words: "Pyrex Butterprint" }, token });
+    expect(initial.status).toBe(200);
+    const { accountId, entitlement } = (await call("/v1/me", { token })).json;
+    const scans = structuredClone(store.listScans(accountId, 20));
+    const writes = [
+      vi.spyOn(store, "putAccountIfRev"), vi.spyOn(store, "putScan"),
+      vi.spyOn(naming, "matchImage"), vi.spyOn(barcode, "lookup"), vi.spyOn(sold, "fetchSold"),
+    ];
+    const path = route === "price" ? `${initial.json.scanId}/price` : route;
+    for (const state of [
+      { ready: false, sold: "live", soldVerified: true },
+      { ready: true, sold: "sample", soldVerified: true },
+      { ready: true, sold: "unavailable", soldVerified: true },
+      { ready: true, sold: "live", soldVerified: false },
+      { ready: "true", sold: "live", soldVerified: true },
+      { ready: true, sold: undefined, soldVerified: true },
+      { ready: true, sold: "live", soldVerified: "true" },
+    ]) {
+      Object.assign(status, { ready: state.ready });
+      Object.assign(status.providers, { sold: state.sold, soldVerified: state.soldVerified });
+      expect((await call(`/v1/scans/${path}`, { body, token })).status).toBe(503);
+    }
+    for (const write of writes) expect(write).not.toHaveBeenCalled();
+    expect(store.listScans(accountId, 20)).toEqual(scans);
+    Object.assign(status, hosted());
+    expect((await call("/v1/me", { token })).json.entitlement).toEqual(entitlement);
+    expect((await call(`/v1/scans/${path}`, { body, token })).status).toBe(200);
+  });
+
+  it("still verifies an earlier receipt when hosted scans and new purchases are paused", async () => {
+    const status = hosted();
+    status.providers.soldVerified = false;
+    status.purchasesOpen = { apple: false, google: false };
+    const { call, login } = setup({ status });
+    const token = await login();
+    const receipt = await call("/v1/purchases", { body: { signedTransaction: "mock:scanner.pack25:hosted-restore" }, token });
+    expect(receipt.status).toBe(200);
+    expect(receipt.json.entitlement.packBalance).toBe(25);
   });
 });

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { buildAnswer, fetchedText, safeLink, type ConditionFilter } from "../src/answer-model";
-import { api, type DataSource } from "../src/api";
+import { serverCheck, api, type DataSource } from "../src/api";
+import { ifScansOpen, scansClosedCopy } from "../src/server-gate";
 import { useSession } from "../src/session";
 import { useVerdictSettings } from "../src/settings";
 import { colors, layout, radius, shadow, space, type, verdictTheme, type Call } from "../src/theme";
@@ -67,7 +68,14 @@ export default function Answer() {
         });
         if (s.tagPrice !== null) setTag(String(s.tagPrice));
       } else {
-        const r = await api.price(scanId, words ?? "");
+        // A price request is a scan request. It is sent only after a fresh server check says scans are open,
+        // so a screen left open, or reached with a saved session, never prices against an older server.
+        const gated = await ifScansOpen(serverCheck.recheck, (state) => api.price(state, scanId, words ?? ""));
+        if (!gated.sent) {
+          setError(scansClosedCopy(gated.server));
+          return;
+        }
+        const r = gated.value;
         setEntitlement(r.entitlement);
         setData({
           words: r.words,

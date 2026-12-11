@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { assessQuery, cleanRows, computeStats, type SoldRow } from "@rs/core";
 import { GoogleNotConfiguredError, type IdentityVerifier, type Sessions } from "./auth";
@@ -99,6 +99,14 @@ export function createApp(deps: Deps) {
     }
     return next();
   });
+
+  const requireScansOpen: MiddlewareHandler<Env> = async (c, next) => {
+    const status = deps.status;
+    if (status?.hosted && (status.ready !== true || status.providers?.sold !== "live" || status.providers?.soldVerified !== true)) {
+      return err(c, 503, "Scanning is paused. No scan was used.");
+    }
+    return next();
+  };
 
   const PAUSED = "Purchases are paused while the server finishes setting up saved history. Nothing was granted.";
   /** True when a real purchase verifier is on but history would only live in memory. */
@@ -230,7 +238,7 @@ export function createApp(deps: Deps) {
 
   const vendorDown = (e: unknown) => e instanceof VendorError && e.status === 503;
 
-  app.post("/v1/scans/photo", async (c) => {
+  app.post("/v1/scans/photo", requireScansOpen, async (c) => {
     const account = c.get("account");
     const body = z
       .object({ imageBase64: z.string().min(100), mime: z.enum(["image/jpeg", "image/png", "image/webp"]) })
@@ -280,7 +288,7 @@ export function createApp(deps: Deps) {
     });
   });
 
-  app.post("/v1/scans/barcode", async (c) => {
+  app.post("/v1/scans/barcode", requireScansOpen, async (c) => {
     const account = c.get("account");
     const body = z.object({ code: z.string().regex(/^\d{8,14}$/) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "That does not look like a barcode number.");
@@ -322,7 +330,7 @@ export function createApp(deps: Deps) {
   });
 
   /** Typed words with no photo or code. Charged like any other scan, and refunded if the sales are thin. */
-  app.post("/v1/scans/text", async (c) => {
+  app.post("/v1/scans/text", requireScansOpen, async (c) => {
     const account = c.get("account");
     const body = z.object({ words: z.string().trim().min(3).max(120) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Type at least a few words for the item.");
@@ -353,7 +361,7 @@ export function createApp(deps: Deps) {
     return { rows, cached: false, fetchedAt: now().getTime() };
   }
 
-  app.post("/v1/scans/:id/price", async (c) => {
+  app.post("/v1/scans/:id/price", requireScansOpen, async (c) => {
     const account = c.get("account");
     const scan = await deps.store.getScan(c.req.param("id"));
     if (!scan || scan.accountId !== account.id) return err(c, 404, "Scan not found.");

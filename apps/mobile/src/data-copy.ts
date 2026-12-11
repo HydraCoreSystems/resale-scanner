@@ -1,6 +1,6 @@
 /**
- * Copy about the data behind the numbers. This build makes no claim that prices are real recorded sales, because the
- * desk has not proved real sold data in production. No dash characters in any string here.
+ * Copy about the data behind the numbers. This build makes no claim that the shown prices are proved real sales,
+ * because the desk has not proved real sold data in production. No dash characters in any string here.
  */
 export interface DataCopy {
   intro: string;
@@ -14,4 +14,20 @@ export const DATA_COPY: DataCopy = {
   stepTwoLead: "See the price picture.",
   stepTwoRest: "The middle price and the range, when the data service finds enough matching sales.",
   paywallBenefit: "Price math with fees and shipping.",
+};
+
+/**
+ * What the screens say while the server state is closed. Every line promises nothing, sells nothing and names no
+ * price, pack or plan, because none of it is proved yet.
+ */
+export const PAUSED_COPY = {
+  scanTitle: "Scanning is paused",
+  scanBody: "The service is being checked, so no scans are offered and nothing is charged. No photo, barcode or typed words are sent while scanning is paused.",
+  scanUnreachable: "The app could not reach the server, so no scans are offered right now and nothing is charged. Check your connection and try again.",
+  purchaseTitle: "Purchases are paused",
+  purchaseBody: "Purchases are paused until the price data and the purchase service are checked. Nothing is charged. Anyone who already bought keeps the scans on their account,.",
+  purchaseUnreachable: "The app could not reach the server. Purchases are paused and nothing is charged.",
+  buyBlocked: "Purchases are paused right now, so nothing was charged. Try again later.",
+  restoreBlocked: "Restore purchases is paused until the server is ready.",
+  spareScans: "Scanning is paused, so this scan was not used.",
 };

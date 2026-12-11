@@ -1,9 +1,10 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { API_URL, api } from "../src/api";
-import { DATA_COPY } from "../src/data-copy";
-import { fetchServerState, UNKNOWN_STATE, type ServerState } from "../src/server-state";
+import { serverCheck, api } from "../src/api";
+import { buyAndVerify, ifRestoreOpen } from "../src/server-gate";
+import { DATA_COPY, PAUSED_COPY } from "../src/data-copy";
+import { UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { platformCopy } from "../src/platform-copy";
 import { loadProductsState } from "../src/paywall-model";
 import { purchases, type StoreProduct } from "../src/purchases";
@@ -23,6 +24,7 @@ export default function Paywall() {
   const router = useRouter();
   const { entitlement, setEntitlement } = useSession();
   const [products, setProducts] = useState<StoreProduct[]>([]);
+  const storeBusy = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [server, setServer] = useState<ServerState>(UNKNOWN_STATE);
@@ -43,7 +45,7 @@ export default function Paywall() {
 
   useEffect(() => {
     loadProducts();
-    void fetchServerState(API_URL).then(setServer);
+    void serverCheck.recheck().then(setServer);
     // Owned purchases are rechecked whenever this screen opens, so a renewal never needs a Restore tap.
     void syncPurchases();
   }, []);
@@ -53,31 +55,51 @@ export default function Paywall() {
   const purchasesClosed = !server.purchasesOpen[storeKey];
   const restoreClosed = !server.restoreOpen;
 
+  const recheck = async () => {
+    const state = await serverCheck.recheck();
+    setServer((previous) => serverCheck.isCurrent(state) ? state : previous);
+    return state;
+  };
+
   const buy = async (id: string) => {
+    if (storeBusy.current) return;
+    storeBusy.current = true;
     setError(null);
     setBusyId(id);
     try {
-      const signed = await purchases.buy(id);
-      const r = await api.purchase(signed);
+      const gated = await buyAndVerify(recheck, storeKey, () => purchases.buy(id), api.purchase);
+      if (!gated.sent) {
+        setError(PAUSED_COPY.buyBlocked);
+        return;
+      }
+      const { receipt, result: r } = gated.value;
       if (r.pending || !r.entitlement) {
         setPending(r.message ?? "Your payment is still pending. Scans are added as soon as it completes. Nothing was granted yet.");
         return;
       }
-      await purchases.finish?.(signed);
+      await purchases.finish?.(receipt);
       setEntitlement(r.entitlement);
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The purchase did not go through.");
+      setError(e instanceof Error ? e.message : "The purchase status could not be confirmed.");
     } finally {
+      storeBusy.current = false;
       setBusyId(null);
     }
   };
 
   const restore = async () => {
+    if (storeBusy.current) return;
+    storeBusy.current = true;
     setError(null);
     setBusyId("restore");
     try {
-      const all = await purchases.restore();
+      const gated = await ifRestoreOpen(recheck, () => purchases.restore());
+      if (!gated.sent) {
+        setError(PAUSED_COPY.restoreBlocked);
+        return;
+      }
+      const all = gated.value;
       let last = entitlement;
       for (const s of all) {
         const out = await api.purchase(s);
@@ -94,6 +116,7 @@ export default function Paywall() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Restore did not work.");
     } finally {
+      storeBusy.current = false;
       setBusyId(null);
     }
   };
@@ -137,7 +160,8 @@ export default function Paywall() {
         <Card style={{ marginTop: space.xxl }}>
           <Text style={type.bodyStrong}>Purchases are paused</Text>
           <Text style={[type.small, { marginTop: 6 }]}>
-            Purchases are paused, and no scans are for sale, until the price data and the purchase service are checked. Nothing is charged. Anyone who already bought keeps what they bought, and Restore purchases still works.
+            {server.answered ? PAUSED_COPY.purchaseBody : PAUSED_COPY.purchaseUnreachable}
+            {restoreClosed ? " Restore purchases is paused too until the service is checked, so the button below is off for now." : " Restore purchases is available for earlier purchases."}
           </Text>
         </Card>
       ) : null}
@@ -178,7 +202,7 @@ export default function Paywall() {
           </>
         )}
         <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/feedback", params: { context: "paywall" } })} style={{ minHeight: layout.minTouch, justifyContent: "center" }}>
-          <Text style={[type.bodyStrong, { color: colors.accent }]}>Problem with a purchase? Tell us</Text>
+          <Text style={[type.bodyStrong, { color: colors.accent }]}>Feedback status</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => router.push("/legal")} style={{ minHeight: layout.minTouch, justifyContent: "center" }}>
           <Text style={[type.bodyStrong, { color: colors.accent }]}>Privacy and terms</Text>

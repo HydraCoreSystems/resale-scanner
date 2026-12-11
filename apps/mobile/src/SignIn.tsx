@@ -2,13 +2,14 @@ import * as AppleAuthentication from "expo-apple-authentication";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { API_URL } from "./api";
+import { serverCheck } from "./api";
 import { DATA_COPY } from "./data-copy";
 import FeedbackForm from "./FeedbackForm";
 import { PRIVACY, TERMS } from "./legal-text";
 import GoogleButton from "./GoogleButton";
 import { GoogleSignInFailure, googleIdToken, realGoogleSignIn } from "./google-signin";
-import { fetchServerState, UNKNOWN_STATE, type ServerState } from "./server-state";
+import { UNKNOWN_STATE, type ServerState } from "./server-state";
+import { scansClosedCopy } from "./server-gate";
 import { useSession } from "./session";
 import { signInRoute } from "./signin-route";
 import { colors, radius, shadow, space, type } from "./theme";
@@ -25,7 +26,7 @@ export default function SignIn() {
   const [server, setServer] = useState<ServerState>(UNKNOWN_STATE);
 
   useEffect(() => {
-    void fetchServerState(API_URL).then(setServer);
+    void serverCheck.recheck().then(setServer);
   }, []);
 
   const copy = DATA_COPY;
@@ -73,7 +74,7 @@ export default function SignIn() {
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
         <ScrollView contentContainerStyle={{ padding: 24 }} keyboardShouldPersistTaps="handled">
           {panel === "feedback" ? (
-            <FeedbackForm context="signin" onDone={() => setPanel(null)} />
+            <FeedbackForm onDone={() => setPanel(null)} />
           ) : (
             [...PRIVACY, ...TERMS].map((x) => (
               <View key={x.head} style={{ marginBottom: space.lg }}>
@@ -126,9 +127,7 @@ export default function SignIn() {
           <Card style={{ marginTop: 28 }}>
             <Text style={type.bodyStrong}>Scanning is paused</Text>
             <Text style={[type.small, { marginTop: space.xs }]}>
-              {server.known
-                ? "The price data service is still being checked, so no scans are offered and nothing is charged. You can still sign in and see your saved history."
-                : "The app could not reach the server, so no scans are offered right now and nothing is charged. You can still try to sign in."}
+              {scansClosedCopy(server)}
             </Text>
           </Card>
         ) : null}

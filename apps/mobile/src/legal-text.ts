@@ -11,7 +11,7 @@ export const PRIVACY: Section[] = [
   },
   {
     head: "Photos and typed words",
-    body: "A photo is sent to SerpApi, which passes it to Google Lens to name the item. We do not save the photo in your account. SerpApi says an uploaded image expires after 10 minutes. We have not confirmed how long SerpApi keeps the search request itself, and what Google does with the image is set by Google. Barcode numbers go to the UPCitemdb product database. The words for the item go to a data service that lists past sales of similar items. We have not confirmed that service's retention period.",
+    body: "When scanning is open and you take a photo for a scan, the photo is sent to SerpApi, which passes it to Google Lens to name the item. We do not save the photo in your account. We have not confirmed how long SerpApi or Google keeps the photo or search request. While scanning is paused, no photo, barcode or typed words are sent for a scan. When scanning is open, barcode numbers go to the UPCitemdb product database and the words for the item go to a data service that lists past sales of similar items. We have not confirmed retention periods for those services.",
   },
   {
     head: "How long we keep it",
@@ -19,7 +19,7 @@ export const PRIVACY: Section[] = [
   },
   {
     head: "Export and deletion",
-    body: "Settings has Export my data, which gives you everything we keep about your account. Delete my account removes your account and every saved scan from our server. A purchase record with no personal details stays so the same purchase cannot be used twice. Deleting does not cancel a store subscription. Cancel it in Google Play or the App Store.",
+    body: "Export and account deletion in Settings are paused while the service is checked. When available, account deletion removes your account and every saved scan from our server. A purchase record with no personal details stays so the same purchase cannot be used twice. Deleting does not cancel a store subscription. Cancel it in Google Play or the App Store.",
   },
   {
     head: "Who sees it",

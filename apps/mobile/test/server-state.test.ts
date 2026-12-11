@@ -45,8 +45,8 @@ describe("interpretHealth", () => {
     expect(interpretHealth({ ready: false, providers: {} }).restoreOpen).toBe(false);
   });
   it("garbage is unknown", () => {
-    expect(interpretHealth(null)).toEqual(UNKNOWN_STATE);
-    expect(interpretHealth("x")).toEqual(UNKNOWN_STATE);
+    expect(interpretHealth(null)).toEqual({ ...UNKNOWN_STATE, answered: true });
+    expect(interpretHealth("x")).toEqual({ ...UNKNOWN_STATE, answered: true });
   });
 });
 
@@ -120,5 +120,28 @@ describe("Google sign in with no client ID in the build", () => {
     expect((err as Error).message).toMatch(/look around/i);
     expect((err as Error).message).not.toMatch(DASH);
     expect(touched).toBe(false);
+  });
+});
+
+describe("strict health shape", () => {
+  it.each([undefined, "sample", "unavailable", "LIVE", 42, null])("closes scans and sales when sold is %s", (sold) => {
+    const state = interpretHealth({ ready: true, providers: { soldVerified: true, sold }, purchasesOpen: { apple: true, google: true } });
+    expect(state.scansOpen).toBe(false);
+    expect(state.purchasesOpen).toEqual({ apple: false, google: false });
+    expect(state.restoreOpen).toBe(true);
+  });
+
+  it("requires an actual boolean true for each store", () => {
+    const state = interpretHealth({ ready: true, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: "true", google: 1 } });
+    expect(state.scansOpen).toBe(true);
+    expect(state.purchasesOpen).toEqual({ apple: false, google: false });
+  });
+
+  it("distinguishes a malformed answer from silence", async () => {
+    const broken = async () => new Response("{", { status: 200 });
+    expect(await fetchServerState("https://x", broken)).toEqual({ ...UNKNOWN_STATE, answered: true });
+    const silent = ((_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as typeof fetch;
+    expect(await fetchServerState("https://x", silent, 10)).toEqual(UNKNOWN_STATE);
   });
 });

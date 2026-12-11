@@ -2,7 +2,8 @@ import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { syncOwnedPurchases } from "./sync-purchases";
 import { purchases } from "./purchases";
-import { ApiError, api, setSignedOutHandler, setToken, type DataSource, type Entitlement } from "./api";
+import { serverCheck, ApiError, api, setSignedOutHandler, setToken, type DataSource, type Entitlement } from "./api";
+import { ifRestoreOpen } from "./server-gate";
 
 const TOKEN_KEY = "session-token";
 
@@ -41,12 +42,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   /** Rechecks owned store purchases so a renewal lands without a Restore tap. Quiet on every failure. */
   const syncPurchases = useCallback(async () => {
-    const r = await syncOwnedPurchases({
+    // Gated here, in the one place every caller uses, so launch, sign in and paywall entry can never
+    // send receipts to an older, unknown or unreachable server. Existing buyers keep what they bought;
+    // the sync simply waits for a ready server.
+    const gated = await ifRestoreOpen(() => serverCheck.recheck(), () => syncOwnedPurchases({
       owned: () => purchases.restore(),
       send: (receipt) => api.purchase(receipt),
       close: (receipt) => purchases.finishRestored?.(receipt) ?? Promise.resolve(),
-    });
-    if (r.entitlement) setEntitlement(r.entitlement);
+    }));
+    if (gated.sent && gated.value.entitlement) setEntitlement(gated.value.entitlement);
   }, []);
 
   useEffect(() => {
