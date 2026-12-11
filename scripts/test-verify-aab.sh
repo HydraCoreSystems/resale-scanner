@@ -118,6 +118,14 @@ for bad_copy in 'Get free scans today' 'RECORDED SALES' 'Best-value' 'only 9.99 
   printf '%s %s\n' '123456789-abcdef.apps.googleusercontent.com' "$bad_copy" > "$tmpd/evasion.js"
   tn "rejects $bad_copy" app_code_checks "$tmpd/evasion.js" ""
 done
+# Hermes stores adjacent strings contiguously. These fixtures exercise the compiled string boundaries.
+hermes="$here/../node_modules/hermes-compiler/hermesc/linux64-bin/hermesc"
+printf '%s\n' 'print("fixture.apps.googleusercontent.com", "$", "9.999");' > "$tmpd/adjacent.js"
+printf '%s\n' 'print("fixture.apps.googleusercontent.com", "$9.999");' > "$tmpd/hermes-price.js"
+"$hermes" -emit-binary -out "$tmpd/adjacent.hbc" "$tmpd/adjacent.js"
+"$hermes" -emit-binary -out "$tmpd/hermes-price.hbc" "$tmpd/hermes-price.js"
+t  "separate Hermes strings do not form a fixed price" app_code_checks "$tmpd/adjacent.hbc" ""
+tn "a fixed price in one Hermes string fails" app_code_checks "$tmpd/hermes-price.hbc" ""
 rm -rf "$tmpd"
 
 # --- the rule itself: no grep -q on the receiving end of a pipe anywhere in the verify script

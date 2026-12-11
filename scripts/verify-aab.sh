@@ -83,6 +83,18 @@ masked_client_id() { # first six characters, then the Google domain. The rest is
   printf '%s...%s' "${id:0:6}" "$GOOGLE_DOMAIN"
 }
 
+# Hermes packs adjacent strings without separators. Check each declared string so a range ending in
+# "$10,000." followed by a CSS value starting with "00px" cannot masquerade as a retail price.
+hermes_strings() {
+  local file="$1" compiler
+  compiler="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/node_modules/hermes-compiler/hermesc/linux64-bin/hermesc"
+  (
+    set -o pipefail
+    "$compiler" -b -dump-bytecode "$file" |
+      awk '/^Global String Table:$/ { table=1; next } table && /^$/ { table=0 } table { print; count++ } END { if (!count) exit 1 }'
+  )
+}
+
 # app_code_checks <js bundle file> <expected client id or empty>   prints PASS and FAIL lines, returns 1 on any FAIL
 app_code_checks() {
   local f="$1" want="${2:-}" rc=0
@@ -104,11 +116,22 @@ app_code_checks() {
   # names ranges without cents ("Between $0 and $500.", "Between $0 and $10,000."), so a plain dollar sign or a round
   # number is not a price and does not fail this check.
   local price_re='(\$[[:space:]]*[0-9][0-9,]*\.[0-9]{2}|[0-9][0-9,]*\.[0-9]{2,}[[:space:]]+dollars?\b|[0-9][0-9,]*[[:space:]]+dollars?[[:space:]]+(and[[:space:]]+)?[0-9]+[[:space:]]+cents?\b)'
-  if file_has_re "$price_re" "$f"; then
+  local price_input="$f" decoded=""
+  if [ "$(od -An -tx1 -N8 "$f" | tr -d '[:space:]')" = c61fbc03c103191f ]; then
+    decoded="$(mktemp)"
+    if ! hermes_strings "$f" > "$decoded"; then
+      rm -f "$decoded"
+      printf 'FAIL  %s\n' "could not read the Hermes string table"
+      return 1
+    fi
+    price_input="$decoded"
+  fi
+  if file_has_re "$price_re" "$price_input"; then
     printf 'FAIL  %s\n' "a fixed store price is in the app code"; rc=1
   else
     printf 'PASS  %s\n' "no fixed store price is in the app code"
   fi
+  if [ -n "$decoded" ]; then rm -f "$decoded"; fi
   if file_has_re 'best[[:space:]-]+value' "$f"; then
     printf 'FAIL  %s\n' "the Best value badge is still in the app code"; rc=1
   else
