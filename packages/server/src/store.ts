@@ -50,6 +50,8 @@ export interface ScanRecord {
   note?: string;
   /** True when the vendor returned as many sales as it ever returns, so more may exist. */
   possiblyMore?: boolean;
+  /** When the sold rows were fetched from the vendor. */
+  fetchedAt?: string;
 }
 
 export interface CacheEntry {
@@ -70,6 +72,8 @@ export interface Store {
   putAccountIfRev(a: Account): MaybePromise<boolean>;
   /** Removes the account, its sign in keys and every scan. Purchase ledger entries stay, with no personal data. */
   deleteAccount(id: string): MaybePromise<void>;
+  /** Keeps one feedback note. No account is attached unless the shopper was signed in. */
+  putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }): MaybePromise<void>;
   /** Records that a store transaction belongs to an account. Returns the owner, which is the caller only when it was free or already theirs. */
   claimTransaction(transactionId: string, accountId: string): MaybePromise<string>;
   getScan(id: string): MaybePromise<ScanRecord | undefined>;
@@ -92,6 +96,7 @@ export class FileStore implements Store {
   private scans = new Map<string, ScanRecord>();
   private cache = new Map<string, CacheEntry>();
   private tx = new Map<string, string>();
+  feedback: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }[] = [];
 
   constructor(private path?: string) {
     if (path && existsSync(path)) {
@@ -141,6 +146,9 @@ export class FileStore implements Store {
     this.accounts.delete(id);
     for (const [k, s] of this.scans) if (s.accountId === id) this.scans.delete(k);
     this.save();
+  }
+  putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
+    this.feedback.push(f);
   }
   claimTransaction(transactionId: string, accountId: string) {
     const owner = this.tx.get(transactionId);

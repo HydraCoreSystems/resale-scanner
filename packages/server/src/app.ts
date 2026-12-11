@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { assessQuery, cleanRows, computeStats, type SoldRow } from "@rs/core";
 import { GoogleNotConfiguredError, type IdentityVerifier, type Sessions } from "./auth";
-import { PurchaseUnavailableError, type GooglePlayVerifier } from "./google-play";
+import { PurchasePendingError, PurchaseUnavailableError, type GooglePlayVerifier } from "./google-play";
 import { pickCandidates } from "./naming";
 import type { BarcodeProvider, NamingProvider, SoldProvider } from "./providers/types";
 import { VendorError } from "./providers/types";
@@ -143,8 +143,20 @@ export function createApp(deps: Deps) {
     return c.json({ token: await deps.sessions.issue(account.id), entitlement: entitlement(account, now()), dataSources: sources() });
   });
 
+  /** Feedback works without signing in, so a shopper stuck at the door can still reach the desk. */
+  app.post("/v1/feedback", async (c) => {
+    const body = z
+      .object({ text: z.string().trim().min(3).max(2000), contact: z.string().trim().max(200).optional(), context: z.string().trim().max(60).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return err(c, 400, "Write a few words, up to 2000 characters.");
+    const h = c.req.header("Authorization") ?? "";
+    const t = h.startsWith("Bearer ") ? await deps.sessions.check(h.slice(7)) : null;
+    await deps.store.putFeedback({ id: randomUUID(), at: now().toISOString(), ...body.data, ...(t ? { accountId: t } : {}) });
+    return c.json({ ok: true });
+  });
+
   app.use("/v1/*", async (c, next) => {
-    if (c.req.path === "/v1/auth/apple" || c.req.path === "/v1/auth/google") return next();
+    if (c.req.path === "/v1/auth/apple" || c.req.path === "/v1/auth/google" || c.req.path === "/v1/feedback") return next();
     const h = c.req.header("Authorization") ?? "";
     const token = h.startsWith("Bearer ") ? h.slice(7) : "";
     const t = token ? await deps.sessions.checkFull(token) : null;
@@ -332,13 +344,13 @@ export function createApp(deps: Deps) {
 
   // scans: price
 
-  async function soldRows(keyword: string, days: number): Promise<{ rows: SoldRow[]; cached: boolean }> {
+  async function soldRows(keyword: string, days: number): Promise<{ rows: SoldRow[]; cached: boolean; fetchedAt: number }> {
     const key = `${deps.sold.id}|${days}|${keyword.toLowerCase().replace(/\s+/g, " ").trim()}`;
     const hit = await deps.store.getCache(key);
-    if (hit && now().getTime() - hit.fetchedAt < ttl) return { rows: hit.rows, cached: true };
+    if (hit && now().getTime() - hit.fetchedAt < ttl) return { rows: hit.rows, cached: true, fetchedAt: hit.fetchedAt };
     const rows = await deps.sold.fetchSold({ keyword, lookbackDays: days });
     await deps.store.putCache(key, { rows, fetchedAt: now().getTime(), vendor: deps.sold.id });
-    return { rows, cached: false };
+    return { rows, cached: false, fetchedAt: now().getTime() };
   }
 
   app.post("/v1/scans/:id/price", async (c) => {
@@ -366,6 +378,7 @@ export function createApp(deps: Deps) {
     let cleaned: SoldRow[] = [];
     let cached = true;
     let rawMax = 0;
+    let fetchedAt = now().getTime();
     let note: string | undefined;
     let haveFirst = false;
     for (const days of LOOKBACKS) {
@@ -388,6 +401,7 @@ export function createApp(deps: Deps) {
         break;
       }
       cached = cached && got.cached;
+      fetchedAt = Math.min(fetchedAt, got.fetchedAt);
       rawMax = Math.max(rawMax, got.rows.length);
       const cutoff = new Date(now().getTime() - days * 86400000).toISOString().slice(0, 10);
       const inWindow = got.rows.filter((r) => r.soldDate.slice(0, 10) >= cutoff);
@@ -424,6 +438,7 @@ export function createApp(deps: Deps) {
     scan.priceCalls += 1;
     scan.note = note;
     scan.possiblyMore = rawMax >= SOLD_ROW_LIMIT;
+    scan.fetchedAt = new Date(fetchedAt).toISOString();
     if (deps.sold.dataSource === "mock") scan.dataSource = "mock";
     await deps.store.putScan(scan);
 
@@ -439,6 +454,7 @@ export function createApp(deps: Deps) {
       possiblyMore: scan.possiblyMore,
       rowLimit: SOLD_ROW_LIMIT,
       cached,
+      fetchedAt: scan.fetchedAt,
       dataSource: deps.sold.dataSource,
       entitlement: entitlement(acct, now()),
     });
@@ -479,6 +495,7 @@ export function createApp(deps: Deps) {
       lookbackDays: s.lookbackDays ?? null,
       note: s.note ?? null,
       possiblyMore: s.possiblyMore ?? false,
+      fetchedAt: s.fetchedAt ?? null,
       thin: s.stats ? s.stats.count < MIN_SALES : false,
     });
   });
@@ -559,6 +576,7 @@ export function createApp(deps: Deps) {
       tx = await deps.googlePlay.verify(body.data.productId, body.data.purchaseToken);
     } catch (e) {
       if (e instanceof PurchaseNotConfiguredError) return err(c, 503, "Purchases are not switched on at the server yet.");
+      if (e instanceof PurchasePendingError) return c.json({ pending: true, message: "Your payment is still pending. Scans are added as soon as it completes. Nothing was granted yet." }, 202);
       if (e instanceof PurchaseUnavailableError) return err(c, 502, "Google Play did not answer. You were not charged twice. Try again in a minute.");
       return err(c, 400, "That purchase could not be verified.");
     }

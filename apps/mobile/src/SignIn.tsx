@@ -4,6 +4,8 @@ import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-nat
 import { SafeAreaView } from "react-native-safe-area-context";
 import { API_URL } from "./api";
 import { EXAMPLE, dataCopy } from "./data-copy";
+import FeedbackForm from "./FeedbackForm";
+import { PRIVACY, TERMS } from "./legal-text";
 import GoogleButton from "./GoogleButton";
 import { GoogleSignInFailure, googleIdToken, realGoogleSignIn } from "./google-signin";
 import { fetchServerState, UNKNOWN_STATE, type ServerState } from "./server-state";
@@ -20,6 +22,7 @@ export default function SignIn() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookAround, setLookAround] = useState(false);
+  const [panel, setPanel] = useState<null | "legal" | "feedback">(null);
   const [server, setServer] = useState<ServerState>(UNKNOWN_STATE);
 
   useEffect(() => {
@@ -78,6 +81,26 @@ export default function SignIn() {
     }
   };
 
+  if (panel === "legal" || panel === "feedback") {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
+        <ScrollView contentContainerStyle={{ padding: 24 }} keyboardShouldPersistTaps="handled">
+          {panel === "feedback" ? (
+            <FeedbackForm context="signin" onDone={() => setPanel(null)} />
+          ) : (
+            [...PRIVACY, ...TERMS].map((x) => (
+              <View key={x.head} style={{ marginBottom: space.lg }}>
+                <Text style={type.bodyStrong}>{x.head}</Text>
+                <Text style={[type.body, { marginTop: space.xs }]}>{x.body}</Text>
+              </View>
+            ))
+          )}
+          <Button label="Back to sign in" kind="quiet" onPress={() => setPanel(null)} style={{ marginTop: space.lg }} />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (lookAround) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
@@ -122,7 +145,7 @@ export default function SignIn() {
           {copy.intro}
         </Text>
         <View style={{ alignSelf: "flex-start", marginTop: space.lg, backgroundColor: colors.freePill, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14 }}>
-          <Text style={type.freePillText}>Your first 5 scans are free. No card needed.</Text>
+          <Text style={type.freePillText}>You get 5 free scans in total. They do not renew. No card needed.</Text>
         </View>
 
         <Card style={{ marginTop: 28, gap: 14 }}>
@@ -138,6 +161,12 @@ export default function SignIn() {
           ))}
         </Card>
 
+        {server.dataUnavailable ? (
+          <Card style={{ marginTop: 28 }}>
+            <Text style={type.bodyStrong}>Sold price data is not available right now</Text>
+            <Text style={[type.small, { marginTop: space.xs }]}>Scans cannot finish until it is back, and a scan that cannot finish is never charged. You can still sign in.</Text>
+          </Card>
+        ) : null}
         <ErrorCard message={error} style={{ marginTop: 28 }} />
         <View style={{ marginTop: 28, gap: space.md }}>
           {provider === "google" ? <GoogleButton onPress={() => void withGoogle()} disabled={busy} /> : null}
@@ -156,7 +185,13 @@ export default function SignIn() {
 
         <View style={{ flex: 1, minHeight: space.xxl }} />
         <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl }]}>
-          Photos are sent for one scan only and are not kept. Scan results are saved to your account so you can find them again.
+          A photo goes to an image matching service for one scan and is not saved in your account. Scan results are saved to your account so you can find them again.
+        </Text>
+        <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl }]} onPress={() => setPanel("legal")}>
+          Privacy and terms
+        </Text>
+        <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl, color: colors.accent }]} onPress={() => setPanel("feedback")}>
+          Trouble signing in? Tell us
         </Text>
       </ScrollView>
     </SafeAreaView>

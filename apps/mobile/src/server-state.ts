@@ -10,14 +10,16 @@ export interface ServerState {
   soldVerified: boolean;
   /** False only when the server says purchases are not safe to offer. Unknown (older server, no answer) is true, so nothing is blocked by silence. */
   purchasesOpen: { apple: boolean; google: boolean };
+  /** True when the server says it has no sold price data or is still setting up. Scanning is not offered a promise then. */
+  dataUnavailable: boolean;
   known: boolean;
 }
 
-export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: true, google: true }, known: false };
+export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: true, google: true }, dataUnavailable: false, known: false };
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object") return UNKNOWN_STATE;
-  const b = body as { providers?: { soldVerified?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown } };
+  const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
   return {
     soldVerified: b.providers?.soldVerified === true,
@@ -25,6 +27,7 @@ export function interpretHealth(body: unknown): ServerState {
       apple: open?.apple === false ? false : true,
       google: open?.google === false ? false : true,
     },
+    dataUnavailable: b.ready === false || b.providers?.sold === "unavailable",
     known: !!b.providers || !!open,
   };
 }

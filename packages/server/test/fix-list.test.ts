@@ -298,3 +298,27 @@ describe("3.6 image bytes", () => {
     expect((await call("/v1/scans/photo", { body: { imageBase64: png, mime: "image/png" }, token: t })).status).toBe(200);
   });
 });
+
+describe("3.5 feedback", () => {
+  it("works signed out, and rejects empty or oversize notes", async () => {
+    const { call, store } = build();
+    expect((await call("/v1/feedback", { body: { text: "sign in does not work", context: "signin" } })).status).toBe(200);
+    expect((store as FileStore).feedback).toHaveLength(1);
+    expect((await call("/v1/feedback", { body: { text: "x" } })).status).toBe(400);
+    expect((await call("/v1/feedback", { body: { text: "y".repeat(2001) } })).status).toBe(400);
+  });
+});
+
+describe("3.6 the built hosted bundle carries no sample data", () => {
+  it("api/_p*.js unpacked has no sample item names, example links, dev identity or mock purchases", async () => {
+    const { gunzipSync } = await import("node:zlib");
+    const dir = new URL("../../../api/", import.meta.url);
+    const packed = [0, 1, 2, 3].map((i) => readFileSync(new URL(`_p${i}.js`, dir), "utf8").match(/"([A-Za-z0-9+/=]+)"/)?.[1] ?? "").join("");
+    const text = gunzipSync(Buffer.from(packed, "base64")).toString();
+    expect(text.length).toBeGreaterThan(100000);
+    for (const bad of ["Fiesta Ware", "Butterprint", "example.invalid", "dev:phil", "mock:scanner", "MockSold", "MockNaming", "MockPurchaseVerifier", "DevIdentityVerifier"]) {
+      expect(text.includes(bad), bad).toBe(false);
+    }
+    expect(text.includes("claimTransaction")).toBe(true);
+  });
+});

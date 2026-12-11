@@ -2,18 +2,22 @@ import { DEFAULT_SETTINGS, type VerdictSettings } from "@rs/core";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import Constants from "expo-constants";
-import { Linking, Platform, ScrollView, Text, View } from "react-native";
+import { Alert, Linking, Platform, ScrollView, Share, Text, View } from "react-native";
+import { RULES, parseSetting } from "../src/settings-validate";
+import { api } from "../src/api";
 import { manageSubscriptionsUrl } from "../src/platform-copy";
 import { useSession } from "../src/session";
 import { useVerdictSettings } from "../src/settings";
 import { colors, layout, space, type } from "../src/theme";
-import { Button, Card, FieldBox, Pill, SectionLabel } from "../src/ui";
+import { Button, Card, ErrorCard, FieldBox, Pill, SectionLabel } from "../src/ui";
 
 type Field = { key: keyof VerdictSettings; label: string; unit: "$" | "%"; help: string };
 
 const FIELDS: Field[] = [
   { key: "feePercent", label: "Selling fee", unit: "%", help: "eBay's rate for most categories is 13.6% as of Nov 2026. Some categories differ." },
-  { key: "shipping", label: "Shipping estimate", unit: "$", help: "A flat guess per sale. Heavy or tiny items differ, so change it to fit what you sell." },
+  { key: "shipping", label: "Your shipping cost", unit: "$", help: "What you expect to pay to ship one sale. It starts as a flat guess, so change it to fit what you sell." },
+  { key: "buyerShipping", label: "Shipping the buyer pays", unit: "$", help: "eBay also charges its fee on this. Use 0 if you offer free shipping." },
+  { key: "otherCosts", label: "Other costs per sale", unit: "$", help: "Packaging, supplies, promoted listings. Starts at 0." },
   { key: "minProfit", label: "Buy needs profit of at least", unit: "$", help: "Dollars you want left after fees, shipping and the tag." },
   { key: "minReturnPercent", label: "Buy needs return of at least", unit: "%", help: "Profit as a share of what you pay." },
 ];
@@ -23,16 +27,54 @@ export default function Settings() {
   const { settings, loaded, update } = useVerdictSettings();
   const { entitlement, signOut } = useSession();
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const [accountError, setAccountError] = useState<string | null>(null);
 
   useEffect(() => {
     if (loaded) setDraft(Object.fromEntries(FIELDS.map((f) => [f.key, String(settings[f.key] ?? "")])));
   }, [loaded, settings]);
 
   const commit = (f: Field) => {
-    const n = Number((draft[f.key] ?? "").replace(/[^0-9.]/g, ""));
-    if (!Number.isFinite(n) || n < 0) return;
-    void update({ ...settings, [f.key]: n });
+    const rule = RULES.find((r) => r.key === f.key);
+    if (!rule) return;
+    const r = parseSetting(draft[f.key] ?? "", rule);
+    if (!r.ok) {
+      // Keep the old value, show it again, and say why.
+      setProblems((p) => ({ ...p, [f.key]: r.message }));
+      setDraft((d) => ({ ...d, [f.key]: String(settings[f.key] ?? "") }));
+      return;
+    }
+    setProblems((p) => ({ ...p, [f.key]: "" }));
+    void update({ ...settings, [f.key]: r.value });
   };
+
+  const exportData = async () => {
+    setAccountError(null);
+    try {
+      const all = await api.exportAll();
+      await Share.share({ message: JSON.stringify(all, null, 2), title: "2ndGlance export" });
+    } catch (e) {
+      setAccountError(e instanceof Error ? e.message : "Could not export. Try again.");
+    }
+  };
+  const deleteAccount = () =>
+    Alert.alert(
+      "Delete your account?",
+      "This removes your account and every saved scan from our server. It cannot be undone. It does not cancel a store subscription.",
+      [
+        { text: "Keep my account", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void api
+              .deleteAccount()
+              .then(() => signOut())
+              .catch((e: Error) => setAccountError(`${e.message} Nothing was deleted.`));
+          },
+        },
+      ],
+    );
 
   const paid = entitlement?.plan === "paid";
 
@@ -44,7 +86,7 @@ export default function Settings() {
     >
       <Text style={type.screenTitle}>Your call settings</Text>
       <Text style={[type.small, { marginTop: space.sm }]}>
-        These change how the Buy, Close call and Pass answer is worked out. Calls need at least {settings.minSales} recorded sales.
+        These change how the Buy, Close call and Pass answer is worked out. Calls need at least {settings.minSales} sold listings. Every number here is an estimate you control.
       </Text>
 
       <Card style={{ marginTop: space.xl, gap: space.xxl }}>
@@ -61,6 +103,8 @@ export default function Settings() {
               accessibilityLabel={f.label}
             />
             <Text style={[type.small, { marginTop: space.sm }]}>{f.help}</Text>
+            <Text style={[type.small, { marginTop: 2 }]}>{RULES.find((r) => r.key === f.key)?.range}</Text>
+            {problems[f.key] ? <Text style={[type.small, { marginTop: 2, color: colors.errorText }]}>{problems[f.key]}</Text> : null}
           </View>
         ))}
       </Card>
@@ -90,11 +134,26 @@ export default function Settings() {
             onPress={() => void Linking.openURL(manageSubscriptionsUrl("android", Constants.expoConfig?.android?.package)).catch(() => {})}
           />
         ) : null}
-        <Button label="Sign out" kind="dangerQuiet" onPress={() => void signOut()} />
+        <Button label="Privacy and terms" kind="quiet" onPress={() => router.push("/legal")} />
+        <Button label="Send feedback or get help" kind="quiet" onPress={() => router.push({ pathname: "/feedback", params: { context: "settings" } })} />
+        <Button label="Export my data" kind="quiet" onPress={() => void exportData()} />
+        <ErrorCard message={accountError} />
+        <Button label="Sign out" kind="quiet" onPress={() => void signOut()} />
+        <Button
+          label="Sign out of every device"
+          kind="quiet"
+          onPress={() => {
+            void api
+              .signOutEverywhere()
+              .then(() => signOut())
+              .catch((e: Error) => setAccountError(e.message));
+          }}
+        />
+        <Button label="Delete my account" kind="dangerQuiet" onPress={deleteAccount} />
       </View>
 
       <Text style={[type.caption, { marginTop: space.lg }]}>
-        Photos are sent for one scan only and are not kept. Scan results are saved to your account so you can find them again.
+        A photo goes to an image matching service for one scan and is not saved in your account. Scan results are saved to your account so you can find them again.
       </Text>
     </ScrollView>
   );

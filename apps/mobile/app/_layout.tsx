@@ -54,6 +54,8 @@ function Gate() {
       <Stack.Screen name="answer" options={{ title: "Sold prices" }} />
       <Stack.Screen name="history" options={{ title: "Scan history" }} />
       <Stack.Screen name="settings" options={{ title: "Settings" }} />
+      <Stack.Screen name="feedback" options={{ title: "Feedback" }} />
+      <Stack.Screen name="legal" options={{ title: "Privacy and terms" }} />
       <Stack.Screen name="paywall" options={{ title: "Get more scans", presentation: "modal" }} />
     </Stack>
   );

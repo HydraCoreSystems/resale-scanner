@@ -115,6 +115,9 @@ export class DurableStore implements Store {
     for (const i of ids) cmds.push(["DEL", `rs:scan:${i}`]);
     await this.r.pipeline(cmds);
   }
+  async putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
+    await this.r.cmd(["SET", `rs:fb:${f.id}`, JSON.stringify(f), "EX", 60 * 60 * 24 * 180]);
+  }
   async claimTransaction(transactionId: string, accountId: string) {
     const set = await this.r.cmd<string | null>(["SET", `rs:tx:${transactionId}`, accountId, "NX"]);
     if (set === "OK") return accountId;

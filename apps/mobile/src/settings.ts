@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DEFAULT_SETTINGS, type VerdictSettings } from "@rs/core";
+import { sanitizeSettings } from "./settings-validate";
 import { useCallback, useEffect, useState } from "react";
 
 const KEY = "verdict-settings-v1";
@@ -8,7 +9,7 @@ export async function loadSettings(): Promise<VerdictSettings> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<VerdictSettings>) };
+    return sanitizeSettings(JSON.parse(raw) as Partial<VerdictSettings>, DEFAULT_SETTINGS);
   } catch {
     return DEFAULT_SETTINGS;
   }

@@ -95,6 +95,17 @@ app_code_checks() {
       printf 'FAIL  %s\n' "the expected Google web client ID ($(masked_client_id "$want")) is NOT in the app code"; rc=1
     fi
   fi
+  # Fixed store prices must never be in the app code. Prices come only from the store.
+  if file_has '$9.99' "$f" || file_has '$79.99' "$f" || file_has '$2.99' "$f"; then
+    printf 'FAIL  %s\n' "a fixed store price is in the app code"; rc=1
+  else
+    printf 'PASS  %s\n' "no fixed store price is in the app code"
+  fi
+  if file_has "Best value" "$f"; then
+    printf 'FAIL  %s\n' "the Best value badge is still in the app code"; rc=1
+  else
+    printf 'PASS  %s\n' "no Best value badge in the app code"
+  fi
   if file_has "Not real sales" "$f" && file_has "Sample data" "$f"; then
     printf 'PASS  %s\n' "the Sample data and Not real sales labels are in the app code"
   else
@@ -151,6 +162,7 @@ main() {
   perms="$(permissions_of "$manifest")"
   if [ -n "$perms" ]; then printf '%s\n' "$perms"; else echo "(none)"; fi
   if has 'android\.permission\.RECORD_AUDIO' "$perms"; then bad "RECORD_AUDIO is declared and the app does not record audio"; else ok "RECORD_AUDIO is not declared"; fi
+  if has 'android\.permission\.USE_BIOMETRIC|android\.permission\.USE_FINGERPRINT' "$perms"; then bad "a biometric permission is declared and the app has no biometric feature"; else ok "no biometric or fingerprint permission is declared"; fi
 
   echo "== Signature =="
   local signer cert

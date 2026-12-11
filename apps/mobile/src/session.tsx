@@ -1,6 +1,8 @@
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, setSignedOutHandler, setToken, type DataSource, type Entitlement } from "./api";
+import { syncOwnedPurchases } from "./sync-purchases";
+import { purchases } from "./purchases";
+import { ApiError, api, setSignedOutHandler, setToken, type DataSource, type Entitlement } from "./api";
 
 const TOKEN_KEY = "session-token";
 
@@ -12,6 +14,7 @@ interface Session {
   signIn: (identityToken: string, provider?: "apple" | "google") => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
+  syncPurchases: () => Promise<void>;
   setEntitlement: (e: Entitlement) => void;
 }
 
@@ -36,6 +39,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setDataSources(me.dataSources);
   }, []);
 
+  /** Rechecks owned store purchases so a renewal lands without a Restore tap. Quiet on every failure. */
+  const syncPurchases = useCallback(async () => {
+    const r = await syncOwnedPurchases({
+      owned: () => purchases.restore(),
+      send: (receipt) => api.purchase(receipt),
+      close: (receipt) => purchases.finishRestored?.(receipt) ?? Promise.resolve(),
+    });
+    if (r.entitlement) setEntitlement(r.entitlement);
+  }, []);
+
   useEffect(() => {
     setSignedOutHandler(() => {
       void signOut();
@@ -47,14 +60,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setToken(saved);
           await refresh();
           setSignedIn(true);
+          void syncPurchases();
         }
-      } catch {
-        // No signal or an old token. Show the sign in screen.
+      } catch (e) {
+        // A server that says the session is over signs out through the 401 handler. A dropped signal keeps the saved
+        // session, so a short outage does not throw the shopper back to sign in.
+        if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) {
+          const saved = await SecureStore.getItemAsync(TOKEN_KEY).catch(() => null);
+          if (saved) {
+            setToken(saved);
+            setSignedIn(true);
+          }
+        }
       } finally {
         setReady(true);
       }
     })();
-  }, [refresh, signOut]);
+  }, [refresh, signOut, syncPurchases]);
 
   const signIn = useCallback(async (identityToken: string, provider: "apple" | "google" = "apple") => {
     const r = await api.signIn(identityToken, provider);
@@ -63,11 +85,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setEntitlement(r.entitlement);
     setDataSources(r.dataSources);
     setSignedIn(true);
-  }, []);
+    void syncPurchases();
+  }, [syncPurchases]);
 
   const value = useMemo(
-    () => ({ ready, signedIn, entitlement, dataSources, signIn, signOut, refresh, setEntitlement }),
-    [ready, signedIn, entitlement, dataSources, signIn, signOut, refresh],
+    () => ({ ready, signedIn, entitlement, dataSources, signIn, signOut, refresh, syncPurchases, setEntitlement }),
+    [ready, signedIn, entitlement, dataSources, signIn, signOut, refresh, syncPurchases],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
