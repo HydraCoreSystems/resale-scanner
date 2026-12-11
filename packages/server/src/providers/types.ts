@@ -50,3 +50,6 @@ export class VendorError extends Error {
     super(`${vendor}: ${message}`);
   }
 }
+
+/** Longest a vendor call may take before the scan is refunded and the shopper is told. */
+export const VENDOR_TIMEOUT_MS = 12000;

@@ -1,4 +1,4 @@
-import { VendorError, type BarcodeProduct, type BarcodeProvider } from "./types";
+import { VENDOR_TIMEOUT_MS, VendorError, type BarcodeProduct, type BarcodeProvider } from "./types";
 
 /**
  * UPCitemdb lookup.
@@ -24,13 +24,27 @@ export class UpcItemDb implements BarcodeProvider {
       headers["user_key"] = this.userKey;
       headers["key_type"] = "3scale";
     }
-    const res = await this.fetchImpl(`https://api.upcitemdb.com${path}?upc=${clean}`, { headers });
+    const res = await this.fetchImpl(`https://api.upcitemdb.com${path}?upc=${clean}`, { headers, signal: AbortSignal.timeout(VENDOR_TIMEOUT_MS) }).catch((e) => {
+      throw new VendorError("upcitemdb", e instanceof Error && e.name === "TimeoutError" ? "timed out" : "unreachable", 504);
+    });
     if (res.status === 404) return null;
     if (res.status === 429) throw new VendorError("upcitemdb", "daily limit reached", 429);
     if (!res.ok) throw new VendorError("upcitemdb", `lookup failed (${res.status})`, res.status);
-    const json = (await res.json()) as { items?: { title?: string; brand?: string; model?: string }[] };
-    const item = json.items?.[0];
-    if (!item?.title) return null;
-    return { title: item.title, brand: item.brand || undefined, model: item.model || undefined };
+    return parseUpc(await res.json().catch(() => null));
   }
+}
+
+/** Pure parser so tests can feed it saved vendor shaped answers. */
+export function parseUpc(json: unknown): BarcodeProduct | null {
+  const o = json as { items?: unknown } | null;
+  if (!o || typeof o !== "object") throw new VendorError("upcitemdb", "the answer was not readable", 502);
+  if (o.items === undefined) return null;
+  if (!Array.isArray(o.items)) throw new VendorError("upcitemdb", "items was not a list", 502);
+  const item = o.items[0] as { title?: unknown; brand?: unknown; model?: unknown } | undefined;
+  if (!item || typeof item.title !== "string" || !item.title.trim()) return null;
+  return {
+    title: item.title.trim(),
+    brand: typeof item.brand === "string" && item.brand.trim() ? item.brand.trim() : undefined,
+    model: typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined,
+  };
 }

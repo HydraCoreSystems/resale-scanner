@@ -6,7 +6,7 @@
  * SOLD_DATA_VERIFIED=1. Until then the app does not describe the data as real recorded sales.
  */
 
-export type ProviderState = "live" | "sample";
+export type ProviderState = "live" | "sample" | "unavailable";
 export type ConfigState = "configured" | "not_configured" | "sample";
 
 export interface ServerStatus {
@@ -20,6 +20,12 @@ export interface ServerStatus {
     soldVerified: boolean;
   };
   store: "durable" | "memory";
+  /**
+   * hosted is a build that never uses sample data. ready is false when it must refuse requests (no durable store or no
+   * session secret), so nothing is created that a cold start would lose.
+   */
+  hosted: boolean;
+  ready: boolean;
   signIn: { apple: ConfigState; google: ConfigState };
   purchases: { apple: ConfigState; google: ConfigState };
   /** Whether the app may offer purchases for each store: the verifier is configured AND history is durable. */
@@ -49,13 +55,21 @@ export function isProduction(env: HealthEnv): boolean {
   return has(env.APPLE_BUNDLE_ID);
 }
 
-export function buildStatus(env: HealthEnv, storeDurable: boolean): ServerStatus {
-  const production = isProduction(env);
+export interface BuildOptions {
+  /** True for the hosted entry, which has no sample data at all. */
+  hosted?: boolean;
+  /** True when SESSION_SECRET is present and long enough. Only checked on hosted builds. */
+  sessionSecret?: boolean;
+}
+
+export function buildStatus(env: HealthEnv, storeDurable: boolean, opts: BuildOptions = {}): ServerStatus {
+  const hosted = opts.hosted === true;
+  const production = hosted || isProduction(env);
   const soldLive = has(env.COMPSNIPER_KEY);
 
   const appleKeys = ["APPLE_IAP_KEY_ID", "APPLE_IAP_ISSUER_ID", "APPLE_IAP_KEY_P8", "APPLE_ROOT_CERTS_B64"] as const;
-  const appleConfigured = production && appleKeys.every((k) => has(env[k]));
-  const applePurchases: ConfigState = !production ? "sample" : appleConfigured ? "configured" : "not_configured";
+  const appleConfigured = production && has(env.APPLE_BUNDLE_ID) && appleKeys.every((k) => has(env[k]));
+  const applePurchases: ConfigState = hosted ? (appleConfigured ? "configured" : "not_configured") : !production ? "sample" : appleConfigured ? "configured" : "not_configured";
 
   const googleKeys = ["GOOGLE_PLAY_PACKAGE_NAME", "GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL", "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY"] as const;
   const googlePlayOn = production || has(env.GOOGLE_PLAY_PACKAGE_NAME);
@@ -67,14 +81,16 @@ export function buildStatus(env: HealthEnv, storeDurable: boolean): ServerStatus
     meaning:
       "configured means the values are present on the server. It does not prove the vendor accepts them. live means a vendor key is set. sample means built in sample data.",
     providers: {
-      naming: has(env.SERPAPI_KEY) ? "live" : "sample",
-      barcode: env.USE_MOCK_BARCODE === "1" ? "sample" : "live",
-      sold: soldLive ? "live" : "sample",
+      naming: has(env.SERPAPI_KEY) ? "live" : hosted ? "unavailable" : "sample",
+      barcode: !hosted && env.USE_MOCK_BARCODE === "1" ? "sample" : "live",
+      sold: soldLive ? "live" : hosted ? "unavailable" : "sample",
       soldVerified: soldLive && env.SOLD_DATA_VERIFIED === "1",
     },
     store: storeDurable ? "durable" : "memory",
+    hosted,
+    ready: !hosted || (storeDurable && opts.sessionSecret === true),
     signIn: {
-      apple: production ? "configured" : "sample",
+      apple: hosted ? (has(env.APPLE_BUNDLE_ID) ? "configured" : "not_configured") : production ? "configured" : "sample",
       google: has(env.GOOGLE_WEB_CLIENT_ID) ? "configured" : production ? "not_configured" : "sample",
     },
     purchases: { apple: applePurchases, google: googlePurchases },

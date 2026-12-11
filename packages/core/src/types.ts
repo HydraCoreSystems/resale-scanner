@@ -27,8 +27,12 @@ export interface VerdictSettings {
   feePercent: number;
   /** Fixed per order fee in dollars. Leave undefined to use eBay's tiered fee ($0.30 up to $10, else $0.40). */
   fixedFee?: number;
-  /** Flat shipping cost estimate in dollars. */
+  /** What the seller pays to ship, in dollars. An estimate the shopper sets. */
   shipping: number;
+  /** What the buyer pays for shipping, in dollars. eBay charges its fee on this too. Zero means free shipping to the buyer. */
+  buyerShipping?: number;
+  /** Packaging, supplies, listing upgrades or anything else the shopper wants counted per sale, in dollars. */
+  otherCosts?: number;
   /** Buy needs at least this many dollars of expected profit. */
   minProfit: number;
   /** Buy needs at least this percent return over cost. */
@@ -46,6 +50,10 @@ export interface Verdict {
   feeAmount: number | null;
   fixedFee: number | null;
   shipping: number | null;
+  buyerShipping: number | null;
+  otherCosts: number | null;
+  /** The amount the selling fee was charged on: sale price plus buyer shipping. */
+  feeBase: number | null;
   expectedKeep: number | null;
   tagPrice: number;
   expectedProfit: number | null;

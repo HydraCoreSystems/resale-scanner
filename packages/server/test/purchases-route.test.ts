@@ -4,6 +4,7 @@ import { DevIdentityVerifier, Sessions } from "../src/auth";
 import { FileStore } from "../src/store";
 import { MockPurchaseVerifier, createPurchaseVerifier } from "../src/subscriptions";
 import { DurableStore, UpstashRest } from "../src/durable-store";
+import { fakeUpstash } from "./fake-upstash";
 
 // Stand ins for the vendor providers. Test doubles, not vendor code.
 const naming = { id: "test-double-naming", dataSource: "mock" as const, async matchImage() { return []; } };
@@ -48,32 +49,8 @@ describe("POST /v1/purchases", () => {
   });
 
   it("runs the whole app against the durable store (test double Redis), including a cold start", async () => {
-    const kv = new Map<string, string>();
-    const z = new Map<string, Map<string, number>>();
-    const run = (c: (string | number)[]): unknown => {
-      const [op, ...a] = c.map(String);
-      if (op === undefined) throw new Error("fake redis: empty command");
-      // Every command the store sends carries its arguments; a missing one is a bug in the test, so fail loudly.
-      const arg = (i: number): string => {
-        const v = a[i];
-        if (v === undefined) throw new Error(`fake redis: ${op} is missing argument ${i}`);
-        return v;
-      };
-      if (op === "GET") return kv.get(arg(0)) ?? null;
-      if (op === "SET") { kv.set(arg(0), arg(1)); return "OK"; }
-      if (op === "DEL") return kv.delete(arg(0)) ? 1 : 0;
-      if (op === "MGET") return a.map((k) => kv.get(k) ?? null);
-      if (op === "ZADD") { const s = z.get(arg(0)) ?? new Map(); s.set(arg(2), Number(arg(1))); z.set(arg(0), s); return 1; }
-      if (op === "ZREM") { z.get(arg(0))?.delete(arg(1)); return 1; }
-      if (op === "ZREVRANGE") return [...(z.get(arg(0)) ?? new Map<string, number>()).entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]);
-      return null;
-    };
-    const doFetch = (async (url: string, init: { body: string }) => {
-      const b = JSON.parse(init.body);
-      const out = String(url).endsWith("/pipeline") ? b.map((c: (string | number)[]) => ({ result: run(c) })) : { result: run(b) };
-      return new Response(JSON.stringify(out), { status: 200 });
-    }) as unknown as typeof fetch;
-    const mk = () => createApp(deps(new MockPurchaseVerifier(), new DurableStore(new UpstashRest("https://x", "t", doFetch)) as never));
+    const doFetch = fakeUpstash().doFetch;
+    const mk = () => createApp(deps(new MockPurchaseVerifier(), new DurableStore(new UpstashRest("https://x", "tok", doFetch)) as never));
     const first = mk();
     const token = await signedIn(first);
     expect((await post(first, token, "mock:scanner.pack25:t1")).status).toBe(200);

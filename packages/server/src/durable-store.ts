@@ -55,9 +55,9 @@ const CACHE_TTL_SECONDS = 3 * 24 * 3600;
  *   rs:scan:<id>            scan JSON
  *   rs:scans:<accountId>    sorted set of scan ids scored by created time
  *   rs:cache:<key>          sold row cache JSON, expires on its own
- * Reads and writes are single commands or one pipeline. There is no transaction around a read then a write,
- * so two requests for the same account at the same instant can overwrite each other. Fine for one phone, to be
- * revisited before launch.
+ *   rs:tx:<transactionId>   account id that owns a store transaction, set once (global ledger)
+ * Account changes that move balances go through putAccountIfRev, a compare and set on the account revision done
+ * inside Redis, so two requests at the same instant cannot overwrite each other.
  */
 export class DurableStore implements Store {
   constructor(private r: UpstashRest) {}
@@ -84,6 +84,43 @@ export class DurableStore implements Store {
     if (a.googleSub) cmds.push(["SET", `rs:google:${a.googleSub}`, a.id]);
     await this.r.pipeline(cmds);
   }
+  /** Compare and set on the revision, done inside Redis in one step so parallel requests cannot both win. */
+  async putAccountIfRev(a: Account) {
+    const expected = a.rev ?? 0;
+    const next: Account = { ...a, rev: expected + 1 };
+    const script =
+      "local cur = redis.call('GET', KEYS[1]); local have = 0; if cur then local o = cjson.decode(cur); have = tonumber(o.rev) or 0 end; if have ~= tonumber(ARGV[1]) then return 0 end; redis.call('SET', KEYS[1], ARGV[2]); if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[4]) end; if ARGV[5] ~= '' then redis.call('SET', KEYS[3], ARGV[4]) end; return 1";
+    const ok = await this.r.cmd<number>([
+      "EVAL",
+      script,
+      3,
+      `rs:acct:${a.id}`,
+      `rs:apple:${a.appleSub ?? "none"}`,
+      `rs:google:${a.googleSub ?? "none"}`,
+      expected,
+      JSON.stringify(next),
+      a.appleSub ?? "",
+      a.id,
+      a.googleSub ?? "",
+    ]);
+    if (ok === 1) a.rev = next.rev;
+    return ok === 1;
+  }
+  async deleteAccount(id: string) {
+    const a = await this.getAccount(id);
+    const ids = await this.r.cmd<string[]>(["ZRANGE", `rs:scans:${id}`, 0, -1]);
+    const cmds: Command[] = [["DEL", `rs:acct:${id}`], ["DEL", `rs:scans:${id}`]];
+    if (a?.appleSub) cmds.push(["DEL", `rs:apple:${a.appleSub}`]);
+    if (a?.googleSub) cmds.push(["DEL", `rs:google:${a.googleSub}`]);
+    for (const i of ids) cmds.push(["DEL", `rs:scan:${i}`]);
+    await this.r.pipeline(cmds);
+  }
+  async claimTransaction(transactionId: string, accountId: string) {
+    const set = await this.r.cmd<string | null>(["SET", `rs:tx:${transactionId}`, accountId, "NX"]);
+    if (set === "OK") return accountId;
+    const owner = await this.r.cmd<string | null>(["GET", `rs:tx:${transactionId}`]);
+    return owner ?? accountId;
+  }
   getScan(id: string) {
     return this.getJson<ScanRecord>(`rs:scan:${id}`);
   }
@@ -99,8 +136,10 @@ export class DurableStore implements Store {
     if (s) cmds.push(["ZREM", `rs:scans:${s.accountId}`, id]);
     await this.r.pipeline(cmds);
   }
-  async listScans(accountId: string, limit: number) {
-    const ids = await this.r.cmd<string[]>(["ZREVRANGE", `rs:scans:${accountId}`, 0, Math.max(0, limit - 1)]);
+  async listScans(accountId: string, limit: number, before?: string) {
+    const ids = before
+      ? await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", `rs:scans:${accountId}`, `(${Date.parse(before) || 0}`, "-inf", "LIMIT", 0, limit])
+      : await this.r.cmd<string[]>(["ZREVRANGE", `rs:scans:${accountId}`, 0, Math.max(0, limit - 1)]);
     if (!ids.length) return [];
     const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
     return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);

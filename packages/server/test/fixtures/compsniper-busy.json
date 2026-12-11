@@ -1,0 +1,17 @@
+{
+  "_label": "SYNTHETIC. Built by hand from the field names in CompSniper's docs (read 2026-11-06). NOT a recorded vendor response.",
+  "items": [
+    { "title": "Sony WH-1000XM4 Wireless Headphones Black", "url": "https://www.ebay.com/itm/1", "condition": "Pre-Owned", "soldPrice": 148.5, "shippingPrice": 0, "endedAt": "2026-11-20T14:03:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones Silver", "url": "https://www.ebay.com/itm/2", "condition": "New", "soldPrice": "$189.00", "shippingPrice": "$8.50", "endedAt": "2026-11-18T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones Best Offer", "url": "https://www.ebay.com/itm/3", "condition": "Pre-Owned", "soldPrice": 250, "bestOfferAccepted": true, "acceptedOfferPrice": 140, "endedAt": "2026-11-15T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones Best Offer no price", "soldPrice": 250, "bestOfferAccepted": true, "endedAt": "2026-11-15T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones EUR", "soldPrice": "€120,00", "endedAt": "2026-11-14T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones GBP field", "soldPrice": 120, "currency": "GBP", "endedAt": "2026-11-14T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones negative", "soldPrice": -5, "endedAt": "2026-11-14T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones future", "soldPrice": 99, "endedAt": "2030-01-01T00:00:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones ancient", "soldPrice": 99, "endedAt": "2019-01-01T00:00:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones no date", "soldPrice": 99 },
+    { "title": "", "soldPrice": 99, "endedAt": "2026-11-14T09:10:00Z" },
+    { "title": "Sony WH-1000XM4 Headphones bad ship", "soldPrice": 100, "shippingPrice": -4, "endedAt": "2026-11-13T09:10:00Z" }
+  ]
+}
