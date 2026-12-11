@@ -31,11 +31,21 @@ SCREENSHOTS
 2. Store screenshots should be taken from the finished app on a phone with real data once real sold data is proved, and the sold data caption should stay off until then.
 3. Until then, screenshots of the sign in screen (which shows "Scanning is paused" when the server is not verified), the camera screen, History and Settings are honest. A screenshot of an answer screen is not, unless every number in it is from a real scan.
 
-PRIVACY POLICY AND TERMS URLS
+PRIVACY POLICY, TERMS AND DELETION URLS
 
-None exists in any record in this repository, the build reports or the drafts. The privacy and terms text lives only inside the app (Settings and the sign in screen). Play requires a public privacy policy link on the listing, and a web link where a person can ask for account deletion. Both must be published by the desk before submission. Claude invented no URL.
+No live URL for any of these exists in any record in this repository, the build reports or the drafts, and none was proved live. The hosted server now serves three public pages from the same package as the API, using the same words as the app. They say plainly when scanning or purchases are paused:
 
-DATA SAFETY AND ACCOUNT DELETION DECLARATION, TO MATCH WHAT THE CODE DOES
+1. https://resale-scanner-server.vercel.app/privacy
+2. https://resale-scanner-server.vercel.app/terms
+3. https://resale-scanner-server.vercel.app/delete-account
+
+They are live only after the desk deploys the package. Until /privacy answers 200 on the live address, no listing may point at it. The remote proof script checks all three. The exact blocker for proving them myself: this session cannot reach that host (the network allowlist refuses it) and the Vercel connection returns 403 for this project.
+
+A web address for account deletion is a Play requirement for apps that create accounts. The deletion page gives the in app path and a request form. The form cannot identify an account by itself, because accounts are keyed on a Google or Apple sign in and no name or email is kept, so a form message can ask for help but cannot complete a deletion. The desk should decide whether that meets Play's rule or whether a web sign in is needed. That is a policy question, not something the code settles.
+
+DATA SAFETY AND ACCOUNT DELETION DECLARATION, TO MATCH WHAT THE CODE DOES, WITH THE SERVICE PAUSED
+
+While scanning is paused the app sends no photo, barcode or typed words anywhere. Sign in, history, export, deletion and feedback work only against a server that reports ready. Declarations describe the app when open. Re check them if the Console asks about data collected in the current state.
 
 1. Collected: an account number tied to Google sign in (no name or email is read); scan history (words, price results, tag price, call); purchase records; feedback notes kept up to 180 days when sent.
 2. Photos: sent to SerpApi, then Google Lens, for one scan. Not stored in the account. Barcode numbers go to UPCitemdb. Item words go to the sold price data service.
@@ -55,3 +65,9 @@ The in app privacy text now says exactly this and no more. Vendor contracts are 
 STORE FACTS
 
 Package: com.gatheringmoss.resalescanner. Product identifiers: scanner.monthly, scanner.annual, scanner.pack25.
+
+PLAY CATALOG AND CONSOLE STATE, FOR THE DESK TO CHECK
+
+1. The three products (scanner.monthly, scanner.annual, scanner.pack25) can stay as they are. The app shows no product and no price while purchases are paused, and never states a price of its own.
+2. Existing subscribers and pack owners are not touched by anything in this build. Do not deactivate a plan an existing subscriber is on.
+3. The listing text above makes no sold price promise and names no price. Screenshots must be new, from the finished app, and only of screens that show no scan numbers until real data is proved.

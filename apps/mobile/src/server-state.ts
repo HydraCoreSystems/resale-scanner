@@ -19,9 +19,14 @@ export interface ServerState {
   scansOpen: boolean;
   /** Restore and the sync of earlier purchases for existing buyers: needs a ready server, not a verified purchase chain. */
   restoreOpen: boolean;
+  /**
+   * Sign in, history, export, deletion, sign out of every device and feedback. Needs a server that says ready exactly true,
+   * which means durable storage and a session secret are in place. It does not need sold data or purchases to be verified.
+   */
+  accountOpen: boolean;
 }
 
-export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: false };
+export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: false, accountOpen: false };
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ...UNKNOWN_STATE, answered: true };
@@ -43,6 +48,7 @@ export function interpretHealth(body: unknown): ServerState {
     answered: true,
     scansOpen,
     restoreOpen: known && b.ready === true,
+    accountOpen: known && b.ready === true,
   };
 }
 

@@ -27,6 +27,11 @@ export function ifRestoreOpen<T>(getState: () => Promise<ServerState>, request: 
   return ifOpen(getState, (s) => s.restoreOpen, request);
 }
 
+/** Sign in, history, saved scans, export, deletion, sign out of every device and feedback. Needs a ready server. */
+export function ifAccountOpen<T>(getState: () => Promise<ServerState>, request: (server: ServerState) => Promise<T>): Promise<Gated<T>> {
+  return ifOpen(getState, (s) => s.accountOpen, request);
+}
+
 /** Authorize the sheet only. Receipt submission still runs after the store returns. */
 export async function buyAndVerify<T>(
   getState: () => Promise<ServerState>,
@@ -46,4 +51,9 @@ export async function buyAndVerify<T>(
  */
 export function scansClosedCopy(server: ServerState): string {
   return server.answered ? PAUSED_COPY.scanBody : PAUSED_COPY.scanUnreachable;
+}
+
+/** Why the account door is closed, matching what happened. */
+export function accountClosedCopy(server: ServerState): string {
+  return server.answered ? PAUSED_COPY.accountBody : PAUSED_COPY.accountUnreachable;
 }

@@ -1,3 +1,4 @@
+import { deletePage, privacyPage, termsPage } from "./legal-pages";
 import { randomUUID } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
@@ -69,6 +70,16 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/health", (c) => c.json(deps.status ?? { ok: true }));
+  // Public pages for the store listing. They read the same status as /health, so they never promise what is paused.
+  const pageState = () => {
+    const st = (deps.status ?? {}) as { ready?: boolean; providers?: { sold?: string; soldVerified?: boolean }; purchasesOpen?: { apple?: boolean; google?: boolean } };
+    const ready = st.ready === true;
+    const scansOpen = ready && st.providers?.soldVerified === true && st.providers?.sold === "live";
+    return { ready, scansOpen, purchasesOpen: scansOpen && (st.purchasesOpen?.apple === true || st.purchasesOpen?.google === true) };
+  };
+  app.get("/privacy", (c) => c.html(privacyPage(pageState())));
+  app.get("/terms", (c) => c.html(termsPage(pageState())));
+  app.get("/delete-account", (c) => c.html(deletePage(pageState())));
 
   /** Read, change, and save an account so that two requests at the same moment cannot overwrite each other. */
   async function mutate<T>(id: string, fn: (a: Account) => { save: boolean; value: T }): Promise<{ value: T; account: Account }> {

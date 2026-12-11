@@ -24,6 +24,9 @@ const check = (cond, m) => (cond ? ok(m) : bad(m));
 // Each probe is [method, path, body or null, headers]. The same list runs locally and remotely.
 const PROBES = [
   ["GET", "/health", null, {}],
+  ["GET", "/privacy", null, {}],
+  ["GET", "/terms", null, {}],
+  ["GET", "/delete-account", null, {}],
   ["GET", "/v1/me", null, {}],
   ["GET", "/v1/export", null, {}],
   ["GET", "/v1/scans", null, {}],
@@ -59,6 +62,15 @@ function judge(label, results, expectReady) {
       check(r.status !== 200, `${label}: ${r.method} ${r.path} never answers 200 to an unauthenticated probe`);
     }
   }
+  for (const page of ["/privacy", "/terms", "/delete-account"]) {
+    const r = byKey("GET", page);
+    check(r?.status === 200 && /<html/i.test(r.text ?? ""), `${label}: ${page} is a public page that answers 200`);
+    check(!/[\u2013\u2014]/.test(r?.text ?? ""), `${label}: ${page} has no dash characters`);
+  }
+  const del = byKey("GET", "/delete-account")?.text ?? "";
+  check(del.includes("Delete my account"), `${label}: the deletion page names the in app deletion path`);
+  check(/Scanning is paused/.test(del) || expectReady !== false, `${label}: the deletion page says scanning is paused when it is`);
+  if (expectReady === false) check(!del.includes("<form"), `${label}: the deletion request form is off while the server is not ready`);
   const everything = JSON.stringify(results);
   for (const f of FORBIDDEN) check(!everything.includes(f), `${label}: no response contains ${f}`);
 }
@@ -75,8 +87,8 @@ function runLocal() {
       const out = [];
       for (const [method, path, body, headers] of probes) {
         const res = await h[method](new Request("https://x.test" + path, { method, headers: { "content-type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined }));
-        let json = null; try { json = await res.json(); } catch {}
-        out.push({ method, path, status: res.status, json });
+        let json = null, text = ""; try { text = await res.text(); json = JSON.parse(text); } catch {}
+        out.push({ method, path, status: res.status, json, text: path.startsWith("/v1") || path === "/health" ? "" : text });
       }
       process.stdout.write("\\nRESULT:" + JSON.stringify(out) + "\\n");
     })().catch((e) => { console.error(String(e)); process.exit(2); });`;
@@ -98,8 +110,8 @@ async function runRemote(base) {
   const results = [];
   for (const [method, path, body, headers] of PROBES) {
     const res = await fetch(base.replace(/\/+$/, "") + path, { method, headers: { "content-type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
-    let json = null; try { json = await res.json(); } catch {}
-    results.push({ method, path, status: res.status, json });
+    let json = null, text = ""; try { text = await res.text(); json = JSON.parse(text); } catch {}
+    results.push({ method, path, status: res.status, json, text: path.startsWith("/v1") || path === "/health" ? "" : text });
   }
   const h = results[0].json ?? {};
   console.log(`remote health: hosted=${h.hosted} ready=${h.ready} store=${h.store} sold=${h.providers?.sold} soldVerified=${h.providers?.soldVerified} purchasesOpen=${JSON.stringify(h.purchasesOpen)}`);

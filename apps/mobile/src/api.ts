@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import type { SoldRow, SoldStats } from "@rs/core";
 import { parsePlayReceipt } from "./play-receipt";
 import { createServerCheck, fetchServerState, type ServerState } from "./server-state";
-import { scansClosedCopy } from "./server-gate";
+import { accountClosedCopy, ifAccountOpen, scansClosedCopy } from "./server-gate";
 
 const extra = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
 /** Longest a call may take. Price lookups can widen the window, so they get longer than the rest. */
@@ -129,18 +129,30 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
 }
 
 export const serverCheck = createServerCheck(() => fetchServerState(API_URL));
+/** Its own check, so an account call can never invalidate the state a scan in progress was authorized with. */
+export const accountCheck = createServerCheck(() => fetchServerState(API_URL));
 
 function assertScanAllowed(state: ServerState) {
   if (!state.scansOpen || !serverCheck.isCurrent(state)) throw new Error(scansClosedCopy(state));
 }
 
+/**
+ * Every call that touches the account (sign in, saved scans, export, deletion, feedback) rechecks the server first and
+ * sends nothing unless it says ready exactly true. An older server, silence or a server still being set up gets no request.
+ */
+async function account<T>(call: () => Promise<T>): Promise<T> {
+  const gated = await ifAccountOpen(() => accountCheck.recheck(), call);
+  if (!gated.sent) throw new ApiError(accountClosedCopy(gated.server), 503);
+  return gated.value;
+}
+
 export const api = {
   signIn: (identityToken: string, provider: "apple" | "google" = "apple") =>
-    request<{ token: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>(
+    account(() => request<{ token: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>(
       provider === "google" ? "/v1/auth/google" : "/v1/auth/apple",
       { body: provider === "google" ? { idToken: identityToken } : { identityToken } },
-    ),
-  me: () => request<{ accountId: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>("/v1/me"),
+    )),
+  me: () => account(() => request<{ accountId: string; entitlement: Entitlement; dataSources: Record<string, DataSource> }>("/v1/me")),
   // These four spend a scan. The gate is checked here, not only in a screen, so a deep link or a resumed screen
   // cannot reach the server while scanning is closed.
   scanPhoto: (state: ServerState, imageBase64: string, mime: "image/jpeg") => {
@@ -160,16 +172,16 @@ export const api = {
     return request<PriceResult>(`/v1/scans/${scanId}/price`, { body: { words, wholeItem } });
   },
   history: (before?: string) =>
-    request<{ scans: ScanSummary[]; nextBefore: string | null }>(`/v1/scans?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`),
-  exportAll: () => request<unknown>("/v1/export"),
-  deleteAccount: () => request<{ ok: true; message: string }>("/v1/me", { method: "DELETE", body: { confirm: true } }),
-  signOutEverywhere: () => request<{ ok: true }>("/v1/auth/signout-all", { method: "POST", body: {} }),
+    account(() => request<{ scans: ScanSummary[]; nextBefore: string | null }>(`/v1/scans?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`)),
+  exportAll: () => account(() => request<unknown>("/v1/export")),
+  deleteAccount: () => account(() => request<{ ok: true; message: string }>("/v1/me", { method: "DELETE", body: { confirm: true } })),
+  signOutEverywhere: () => account(() => request<{ ok: true }>("/v1/auth/signout-all", { method: "POST", body: {} })),
   feedback: (text: string, context: string, contact?: string) =>
-    request<{ ok: true }>("/v1/feedback", { body: { text, context, ...(contact ? { contact } : {}) } }),
-  scan: (id: string) => request<ScanDetail>(`/v1/scans/${id}`),
+    account(() => request<{ ok: true }>("/v1/feedback", { body: { text, context, ...(contact ? { contact } : {}) } })),
+  scan: (id: string) => account(() => request<ScanDetail>(`/v1/scans/${id}`)),
   saveCall: (id: string, tagPrice: number, call: string) =>
-    request<ScanSummary>(`/v1/scans/${id}`, { method: "PATCH", body: { tagPrice, call } }),
-  remove: (id: string) => request<{ ok: true }>(`/v1/scans/${id}`, { method: "DELETE" }),
+    account(() => request<ScanSummary>(`/v1/scans/${id}`, { method: "PATCH", body: { tagPrice, call } })),
+  remove: (id: string) => account(() => request<{ ok: true }>(`/v1/scans/${id}`, { method: "DELETE" })),
   /**
    * An Apple signed transaction goes to the Apple route unchanged. A Google Play receipt goes to the Google Play
    * route. Once the store returns a receipt, submit it even if new purchases have since paused.

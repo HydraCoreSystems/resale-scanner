@@ -6,7 +6,7 @@
 // /tmp from an older deployment is never reused.
 const { gunzipSync } = require("node:zlib");
 const { writeFileSync, existsSync } = require("node:fs");
-const TARGET = "/tmp/rs-scanner-bundle-4882eafc6e15.cjs";
+const TARGET = "/tmp/rs-scanner-bundle-29fd6dce0529.cjs";
 if (!existsSync(TARGET)) {
   const packed = require("./_p0.js") + require("./_p1.js") + require("./_p2.js") + require("./_p3.js");
   writeFileSync(TARGET, gunzipSync(Buffer.from(packed, "base64")));

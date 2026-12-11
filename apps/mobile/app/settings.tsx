@@ -2,13 +2,16 @@ import { DEFAULT_SETTINGS, type VerdictSettings } from "@rs/core";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import Constants from "expo-constants";
-import { Linking, Platform, ScrollView, Text, View } from "react-native";
+import { Alert, Linking, Platform, ScrollView, Share, Text, View } from "react-native";
+import { accountCheck, api } from "../src/api";
+import { accountActions } from "../src/account-actions";
+import { UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { RULES, parseSetting } from "../src/settings-validate";
 import { manageSubscriptionsUrl } from "../src/platform-copy";
 import { useSession } from "../src/session";
 import { useVerdictSettings } from "../src/settings";
 import { colors, layout, space, type } from "../src/theme";
-import { Button, Card, FieldBox, Pill, SectionLabel } from "../src/ui";
+import { Button, Card, ErrorCard, FieldBox, Pill, SectionLabel } from "../src/ui";
 
 type Field = { key: keyof VerdictSettings; label: string; unit: "$" | "%"; help: string };
 
@@ -27,6 +30,13 @@ export default function Settings() {
   const { entitlement, signOut } = useSession();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const [door, setDoor] = useState<ServerState>(UNKNOWN_STATE);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const actions = accountActions(door);
+
+  useEffect(() => {
+    void accountCheck.recheck().then(setDoor);
+  }, []);
 
   useEffect(() => {
     if (loaded) setDraft(Object.fromEntries(FIELDS.map((f) => [f.key, String(settings[f.key] ?? "")])));
@@ -45,6 +55,35 @@ export default function Settings() {
     setProblems((p) => ({ ...p, [f.key]: "" }));
     void update({ ...settings, [f.key]: r.value });
   };
+
+  const exportData = async () => {
+    setAccountError(null);
+    try {
+      const all = await api.exportAll();
+      await Share.share({ message: JSON.stringify(all, null, 2), title: "2ndGlance export" });
+    } catch (e) {
+      setAccountError(e instanceof Error ? e.message : "Could not export. Try again.");
+    }
+  };
+  const deleteAccount = () =>
+    Alert.alert(
+      "Delete your account?",
+      "This removes your account and every saved scan from our server. It cannot be undone. It does not cancel a store subscription.",
+      [
+        { text: "Keep my account", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            setAccountError(null);
+            void api
+              .deleteAccount()
+              .then(() => signOut())
+              .catch((e: Error) => setAccountError(`${e.message} Nothing was deleted.`));
+          },
+        },
+      ],
+    );
 
   const paid = entitlement?.plan === "paid";
 
@@ -105,8 +144,24 @@ export default function Settings() {
           />
         ) : null}
         <Button label="Privacy and terms" kind="quiet" onPress={() => router.push("/legal")} />
-        <Text style={type.body}>Export, account deletion, sign out of every device and feedback are paused while the service is checked.</Text>
+        {actions.note ? <Text style={type.body}>{actions.note}</Text> : null}
+        <Button label="Send feedback or get help" kind="quiet" disabled={!actions.enabled} onPress={() => router.push({ pathname: "/feedback", params: { context: "settings" } })} />
+        <Button label="Export my data" kind="quiet" disabled={!actions.enabled} onPress={() => void exportData()} />
+        <ErrorCard message={accountError} />
         <Button label="Sign out" kind="quiet" onPress={() => void signOut()} />
+        <Button
+          label="Sign out of every device"
+          kind="quiet"
+          disabled={!actions.enabled}
+          onPress={() => {
+            setAccountError(null);
+            void api
+              .signOutEverywhere()
+              .then(() => signOut())
+              .catch((e: Error) => setAccountError(e.message));
+          }}
+        />
+        <Button label="Delete my account" kind="dangerQuiet" disabled={!actions.enabled} onPress={deleteAccount} />
       </View>
 
       <Text style={[type.caption, { marginTop: space.lg }]}>

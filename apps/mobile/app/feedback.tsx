@@ -7,7 +7,7 @@ export default function Feedback() {
   const router = useRouter();
   return (
     <ScrollView contentContainerStyle={{ padding: layout.screenPad }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-      <FeedbackForm onDone={() => router.back()} />
+      <FeedbackForm context="settings" onDone={() => router.back()} />
     </ScrollView>
   );
 }

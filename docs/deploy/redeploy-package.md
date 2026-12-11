@@ -1,10 +1,10 @@
-# Hosted server redeploy package, versionCode 4 line
+# Hosted server redeploy package, versionCode 6 line
 
 For the desk. Claude cannot deploy (the Vercel call was refused with 403 earlier), so this is the package and the proof that goes with it.
 
 THE PACKAGE
 
-1. Source branch: claude/audit-fix-2. Files: api/handler.js, api/_p0.js, api/_p1.js, api/_p2.js, api/_p3.js, plus vercel.json at the repo root. These are the files the project deploys today. Nothing else changes.
+1. Source branch: claude/audit-fix-2 (PR 4). Files: api/handler.js, api/_p0.js, api/_p1.js, api/_p2.js, api/_p3.js, plus vercel.json at the repo root. These are the files the project deploys today. Nothing else changes.
 2. The package is built from packages/server/src by scripts/build-vercel-bundle.mjs. A test (packages/server/test/hosted-package.test.ts) fails if api/ was built from older source: run `node scripts/build-vercel-bundle.mjs --check`.
 3. The hosted entry never imports sample data, development identity or mock purchases. A test unpacks the package and searches it for those names.
 4. Do not connect Git to the project and do not create a new project.
@@ -13,7 +13,7 @@ LOCAL PROOF (run before deploying, needs only Node)
 
     node scripts/prove-redeploy.mjs
 
-It unpacks api/handler.js the way Vercel does and runs it in three incomplete environments (nothing set; vendor keys and session secret but no durable store; durable store but no session secret). For each, every /v1 route must answer 503, /health must say hosted, not ready, no sample provider, purchases paused, and no response may contain sample item names. It prints the combined SHA 256 of the five files so the desk can confirm the deployed files are these files.
+It unpacks api/handler.js the way Vercel does and runs it in three incomplete environments (nothing set; vendor keys and session secret but no durable store; durable store but no session secret). For each, every /v1 route must answer 503, /health must say hosted, not ready, no sample provider, purchases paused, and no response may contain sample item names. It also requires the three public pages (/privacy, /terms, /delete-account) to answer 200 with no dash characters, the deletion page to name the in app deletion path, and the request form to be off while the server is not ready. It prints the combined SHA 256 of the five files so the desk can confirm the deployed files are these files.
 
 ENVIRONMENT CHECKLIST, NAMES ONLY (values are never written here)
 
@@ -60,3 +60,11 @@ What the proof does not show: that a vendor key works, that Redis stores correct
 ROLLBACK
 
 The previous deployment stays in Vercel. Promote it back if the remote proof fails. Do not delete deployments or data.
+
+ACCESS BLOCKER IN THIS SESSION, EXACT
+
+1. mcp Vercel list deployments for project prj_eA6WwXLj0G93CcWbhohqlYI7326e in team team_x7AQ3B3o0PIapsNGMOmHr8Ar: 403 forbidden, "You don't have permission to list the deployment."
+2. Reading the project environment list: 404 not_found, "Project not found."
+3. Fetching the live /health through the Vercel tool: 404, the deployment could not be found or the connection cannot access it. The shell cannot reach the host either (agent proxy: connect_rejected, HTTP 403).
+4. The one step needed: the person who owns the Vercel connection extends its authorization to team_x7AQ3B3o0PIapsNGMOmHr8Ar and the project resale-scanner-server, or the desk deploys the five api files itself. No Git connection and no new project.
+Read back of /health from this session is therefore not possible. The desk's reading (only ok true) is the last known state.
