@@ -32,6 +32,10 @@ jobs:
         run: |
           set -eu
           req="${{ github.event.inputs.request }}"
+          if [ -z "$req" ]; then
+            changed=$(git diff --name-only HEAD~1 HEAD -- .github/release-requests | head -1)
+            [ -n "$changed" ] && req=$(basename "$changed")
+          fi
           [ -n "$req" ] || req="2ndglance-android-1.0.0.env"
           cat ".github/release-requests/$req"
           cat ".github/release-requests/$req" >> "$GITHUB_ENV"
