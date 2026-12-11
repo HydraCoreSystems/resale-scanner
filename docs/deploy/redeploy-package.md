@@ -68,3 +68,8 @@ ACCESS BLOCKER IN THIS SESSION, EXACT
 3. Fetching the live /health through the Vercel tool: 404, the deployment could not be found or the connection cannot access it. The shell cannot reach the host either (agent proxy: connect_rejected, HTTP 403).
 4. The one step needed: the person who owns the Vercel connection extends its authorization to team_x7AQ3B3o0PIapsNGMOmHr8Ar and the project resale-scanner-server, or the desk deploys the five api files itself. No Git connection and no new project.
 Read back of /health from this session is therefore not possible. The desk's reading (only ok true) is the last known state.
+
+UPDATE, LATER THE SAME DAY
+
+1. vercel.json (root and packages/server) now also rewrites /privacy, /terms and /delete-account to the function. Without it those pages 404 after a deploy. The five api files are unchanged (bundle id 29fd6dce0529). vercel.json is part of the deploy.
+2. The Vercel connection in this session reaches team gathering-moss with four projects, and resale-scanner-server is not one of them. See docs/deploy/PHIL_STEP_SHEET.md for the one step and docs/deploy/data-safety-and-listing-package.md for the console package.
