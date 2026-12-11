@@ -34,6 +34,8 @@ t "debuggable caught"  is_debuggable '<application android:debuggable="true"/>'
 perms="$(permissions_of "$MANIFEST")"
 t "permissions listed"  test "$(printf '%s\n' "$perms" | wc -l)" -eq 3
 tn "removed permission left out" has 'RECORD_AUDIO' "$perms"
+VIB='<uses-permission android:name="android.permission.VIBRATE"/>'
+t "vibrate permission is seen" has 'android\.permission\.VIBRATE' "$(permissions_of "$MANIFEST"$'\n'"$VIB")"
 t "billing permission listed" has 'com\.android\.vending\.BILLING' "$perms"
 
 t "jar verified accepted"  signature_verified $'  s = signature was verified\njar verified.\n\nWarning: x'
@@ -64,21 +66,31 @@ t "10 repeats of the long check all pass" test "$n" -eq 10
 
 # --- app code checks (client ID domain present, expected ID present, truth labels present). Fixtures are plain files.
 tmpd="$(mktemp -d)"
-printf 'xx Sample data yy Not real sales zz 123456789-abcdef.apps.googleusercontent.com qq' > "$tmpd/good.js"
-printf 'xx Sample data yy Not real sales zz no client id here' > "$tmpd/noid.js"
-printf 'xx 123456789-abcdef.apps.googleusercontent.com only' > "$tmpd/nolabels.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com qq' > "$tmpd/good.js"
+printf 'xx nothing useful here' > "$tmpd/noid.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com See real sold prices' > "$tmpd/nolabels.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com MockPurchaseClient' > "$tmpd/mock.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com http://localhost:8787' > "$tmpd/local.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com Sample data Not real sales' > "$tmpd/sample.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com Based on sold listings' > "$tmpd/based.js"
+printf 'xx 123456789-abcdef.apps.googleusercontent.com Test build, no price' > "$tmpd/testbuild.js"
 : > "$tmpd/empty.js"
 t  "app code with the client ID passes"              app_code_checks "$tmpd/good.js" ""
 t  "app code with the exact expected ID passes"      app_code_checks "$tmpd/good.js" "123456789-abcdef.apps.googleusercontent.com"
 tn "app code without a client ID domain fails"      app_code_checks "$tmpd/noid.js" ""
 tn "a different expected ID fails"                  app_code_checks "$tmpd/good.js" "999999999-zzzzzz.apps.googleusercontent.com"
-tn "missing truth labels fail"                      app_code_checks "$tmpd/nolabels.js" ""
+tn "an unproved sold price claim fails"             app_code_checks "$tmpd/nolabels.js" ""
+tn "the mock purchase client fails"                 app_code_checks "$tmpd/mock.js" ""
+tn "a localhost address fails"                      app_code_checks "$tmpd/local.js" ""
+tn "sample data labels fail"                        app_code_checks "$tmpd/sample.js" ""
+tn "the sold listings basis claim fails"            app_code_checks "$tmpd/based.js" ""
+tn "the test build price text fails"                app_code_checks "$tmpd/testbuild.js" ""
 tn "empty app code fails"                           app_code_checks "$tmpd/empty.js" ""
 out="$(app_code_checks "$tmpd/good.js" "123456789-abcdef.apps.googleusercontent.com")"
 tn "the full client ID is never printed"            has '123456789-abcdef' "$out"
 t  "only the masked ID is printed"                  has '123456\.\.\.\.apps\.googleusercontent\.com' "$out"
 # stress: a 20 MB bundle with the ID at the very start, read by a grep that stops at the first match
-{ printf 'Sample data Not real sales 123456789-abcdef.apps.googleusercontent.com '; head -c 20000000 /dev/zero | tr '\0' 'x'; } > "$tmpd/big.js"
+{ printf '123456789-abcdef.apps.googleusercontent.com '; head -c 20000000 /dev/zero | tr '\0' 'x'; } > "$tmpd/big.js"
 t  "20 MB bundle, ID first"                         app_code_checks "$tmpd/big.js" "123456789-abcdef.apps.googleusercontent.com"
 rm -rf "$tmpd"
 

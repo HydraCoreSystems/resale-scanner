@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { Alert, FlatList, Pressable, Text, View } from "react-native";
 import { api, type ScanSummary } from "../src/api";
 import { callPill, colors, layout, radius, space, type, type Call } from "../src/theme";
-import { Button, Card, ErrorCard, Pill, SampleChip, StripeCard, money, niceDate } from "../src/ui";
+import { Button, Card, ErrorCard, Pill, StripeCard, money, niceDate } from "../src/ui";
 
 export default function History() {
   const router = useRouter();
@@ -96,7 +96,6 @@ export default function History() {
                   {pill ? <Pill label={pill.label} ground={pill.ground} textColor={pill.text} /> : null}
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm, marginTop: 6 }}>
-                  <SampleChip source={item.dataSource} />
                   <Text style={[type.small, { flex: 1 }]}>
                     {niceDate(item.createdAt)}
                     {priced && item.median !== null ? (

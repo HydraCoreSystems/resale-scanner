@@ -106,11 +106,15 @@ app_code_checks() {
   else
     printf 'PASS  %s\n' "no Best value badge in the app code"
   fi
-  if file_has "Not real sales" "$f" && file_has "Sample data" "$f"; then
-    printf 'PASS  %s\n' "the Sample data and Not real sales labels are in the app code"
-  else
-    printf 'FAIL  %s\n' "the Sample data label text is missing from the app code"; rc=1
-  fi
+  # Claims and test code that must not ship while real sold data, the purchase chain and durable storage are unproved.
+  local bad
+  for bad in "MockPurchaseClient" "localhost:8787" "Test build, no price" "Sample data" "Not real sales" "Dev sign in" "dev:phil" "Example only" \
+             "See real sold prices" "actually sold for" "from recorded sales" "Based on sold listings" "Buying is not open yet"; do
+    if file_has "$bad" "$f"; then
+      printf 'FAIL  %s\n' "forbidden text is in the app code: $bad"; rc=1
+    fi
+  done
+  if [ "$rc" -eq 0 ]; then printf 'PASS  %s\n' "no unproved claim, sample data label, mock purchase client or localhost address is in the app code"; fi
   return "$rc"
 }
 
@@ -163,6 +167,7 @@ main() {
   if [ -n "$perms" ]; then printf '%s\n' "$perms"; else echo "(none)"; fi
   if has 'android\.permission\.RECORD_AUDIO' "$perms"; then bad "RECORD_AUDIO is declared and the app does not record audio"; else ok "RECORD_AUDIO is not declared"; fi
   if has 'android\.permission\.USE_BIOMETRIC|android\.permission\.USE_FINGERPRINT' "$perms"; then bad "a biometric permission is declared and the app has no biometric feature"; else ok "no biometric or fingerprint permission is declared"; fi
+  if has 'android\.permission\.VIBRATE' "$perms"; then bad "VIBRATE is declared and the app has no vibration feature"; else ok "VIBRATE is not declared"; fi
 
   echo "== Signature =="
   local signer cert

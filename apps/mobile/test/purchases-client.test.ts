@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ExpoIapPurchaseClient,
-  MockPurchaseClient,
   PurchaseFailure,
   selectPurchaseClient,
   type IapApi,
@@ -173,20 +172,9 @@ describe("ExpoIapPurchaseClient.restore and finish", () => {
 
 describe("selectPurchaseClient", () => {
   const iap = fakeIap().api;
-  it("is the real client by default", () => {
-    expect(selectPurchaseClient({ mockFlag: undefined, isDevBuild: true, iap }).kind).toBe("storekit");
-    expect(selectPurchaseClient({ mockFlag: undefined, isDevBuild: false, iap }).kind).toBe("storekit");
-  });
-  it("is the mock only with the explicit flag in a development build", () => {
-    const c = selectPurchaseClient({ mockFlag: "1", isDevBuild: true, iap });
-    expect(c.kind).toBe("mock");
-    expect(c).toBeInstanceOf(MockPurchaseClient);
-  });
-  it("ignores the flag in a production build", () => {
-    expect(selectPurchaseClient({ mockFlag: "1", isDevBuild: false, iap }).kind).toBe("storekit");
-  });
-  it("ignores any other flag value", () => {
-    expect(selectPurchaseClient({ mockFlag: "true", isDevBuild: true, iap }).kind).toBe("storekit");
+  it("is always the real store client", () => {
+    expect(selectPurchaseClient({ iap }).kind).toBe("storekit");
+    expect(selectPurchaseClient({ iap, platform: "android" }).kind).toBe("storekit");
   });
 });
 

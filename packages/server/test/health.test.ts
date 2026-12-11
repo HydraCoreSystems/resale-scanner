@@ -58,7 +58,20 @@ describe("buildStatus", () => {
     const env = { ...SECRETS };
     expect(buildStatus(env, false).purchases).toEqual({ apple: "configured", google: "configured" });
     expect(buildStatus(env, false).purchasesOpen).toEqual({ apple: false, google: false });
-    expect(buildStatus(env, true).purchasesOpen).toEqual({ apple: true, google: true });
+    expect(buildStatus({ ...env, SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "1" }, true).purchasesOpen).toEqual({ apple: true, google: true });
+  });
+
+  it("purchases stay paused until the desk proves BOTH sold data and the purchase chain", () => {
+    const base = { ...SECRETS };
+    expect(buildStatus(base, true).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(buildStatus({ ...base, SOLD_DATA_VERIFIED: "1" }, true).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(buildStatus({ ...base, PURCHASES_VERIFIED: "1" }, true).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(buildStatus({ ...base, SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "true" }, true).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(buildStatus({ ...base, SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "1" }, true, { hosted: true, sessionSecret: true }).purchasesOpen).toEqual({ apple: true, google: true });
+    // a hosted server with no session secret is not ready, so nothing is for sale
+    expect(buildStatus({ ...base, SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "1" }, true, { hosted: true, sessionSecret: false }).purchasesOpen).toEqual({ apple: false, google: false });
+    // sold data key missing
+    expect(buildStatus({ ...SECRETS, COMPSNIPER_KEY: undefined, SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "1" }, true, { hosted: true, sessionSecret: true }).purchasesOpen).toEqual({ apple: false, google: false });
   });
 
   it("one missing Google Play value keeps Google purchases not configured", () => {

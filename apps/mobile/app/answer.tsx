@@ -17,7 +17,6 @@ import {
   type InputHandle,
   LedgerRow,
   NOT_AN_APPRAISAL,
-  SamplePill,
   money,
   niceDate,
 } from "../src/ui";
@@ -131,7 +130,7 @@ export default function Answer() {
       <View style={[pad, { paddingTop: space.lg }]}>
         <Card style={{ padding: space.xxl, alignItems: "center" }}>
           <ActivityIndicator color={colors.accent} size="large" />
-          <Text style={[type.body, { marginTop: space.lg }]}>Finding sold prices...</Text>
+          <Text style={[type.body, { marginTop: space.lg }]}>Looking up prices...</Text>
         </Card>
       </View>
     );
@@ -152,7 +151,6 @@ export default function Answer() {
       keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
     >
-      <SamplePill source={data.dataSource} />
       <Text style={type.itemName} numberOfLines={2}>
         {data.words}
       </Text>
@@ -354,7 +352,7 @@ export default function Answer() {
         ) : null}
       </View>
 
-      <Text style={[type.caption, { marginTop: space.xs }]}>{data.dataSource === "mock" ? "Sample data. Not real sales." : NOT_AN_APPRAISAL}</Text>
+      <Text style={[type.caption, { marginTop: space.xs }]}>{NOT_AN_APPRAISAL}</Text>
     </ScrollView>
   );
 }

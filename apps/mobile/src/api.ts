@@ -5,7 +5,7 @@ import { parsePlayReceipt } from "./play-receipt";
 const extra = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
 /** Longest a call may take. Price lookups can widen the window, so they get longer than the rest. */
 export const REQUEST_TIMEOUT_MS = 30000;
-export const API_URL = process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "http://localhost:8787";
+export const API_URL = process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "https://resale-scanner-server.vercel.app";
 
 export interface Entitlement {
   plan: "free" | "paid";
@@ -17,6 +17,15 @@ export interface Entitlement {
 }
 
 export type DataSource = "real" | "mock";
+
+/** True when a response carries sample data anywhere in its source fields. The app refuses it instead of showing it. */
+export function sendsSampleData(json: unknown): boolean {
+  if (!json || typeof json !== "object") return false;
+  const o = json as { dataSource?: unknown; dataSources?: Record<string, unknown>; scans?: { dataSource?: unknown }[] };
+  if (o.dataSource === "mock") return true;
+  if (o.dataSources && Object.values(o.dataSources).includes("mock")) return true;
+  return !!o.scans?.some((x) => x?.dataSource === "mock");
+}
 
 export interface NameResult {
   scanId: string;
@@ -113,6 +122,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
   const json = (await res.json().catch(() => ({}))) as { error?: string };
   if (res.status === 401 && path !== "/v1/auth/apple" && path !== "/v1/auth/google") onSignedOut?.();
   if (!res.ok) throw new ApiError(json.error ?? "Something went wrong. Try again.", res.status);
+  if (sendsSampleData(json)) throw new ApiError("The server sent sample data. This app never shows sample data, so nothing was used or saved.", 502);
   return json as T;
 }
 

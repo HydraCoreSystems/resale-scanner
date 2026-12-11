@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { EXAMPLE, dataCopy } from "../src/data-copy";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DATA_COPY } from "../src/data-copy";
 import { GoogleSignInFailure, googleIdToken } from "../src/google-signin";
 import { UNKNOWN_STATE, fetchServerState, interpretHealth } from "../src/server-state";
 
@@ -7,20 +9,40 @@ const DASH = /[‒–—―]|--/;
 const strings = (o: object): string[] => Object.values(o).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "object" && v ? strings(v) : []));
 
 describe("interpretHealth", () => {
-  it("an older server that answers only ok gets the neutral wording and nothing is blocked", () => {
+  const live = { ready: true, providers: { soldVerified: true, sold: "live" } };
+  it("an older server that answers only ok is unknown, and scans and purchases are closed", () => {
     const s = interpretHealth({ ok: true });
-    expect(s.soldVerified).toBe(false);
-    expect(s.purchasesOpen).toEqual({ apple: true, google: true });
     expect(s.known).toBe(false);
+    expect(s.scansOpen).toBe(false);
+    expect(s.purchasesOpen).toEqual({ apple: false, google: false });
+    expect(s.restoreOpen).toBe(false);
+  });
+  it("no answer at all is closed", () => {
+    expect(UNKNOWN_STATE.scansOpen).toBe(false);
+    expect(UNKNOWN_STATE.purchasesOpen).toEqual({ apple: false, google: false });
   });
   it("soldVerified is true only when the server says exactly true", () => {
     expect(interpretHealth({ providers: { soldVerified: true } }).soldVerified).toBe(true);
     expect(interpretHealth({ providers: { soldVerified: "true" } }).soldVerified).toBe(false);
     expect(interpretHealth({ providers: { sold: "live" } }).soldVerified).toBe(false);
   });
-  it("purchases close only when the server says false for that store", () => {
-    expect(interpretHealth({ purchasesOpen: { apple: true, google: false } }).purchasesOpen).toEqual({ apple: true, google: false });
-    expect(interpretHealth({ purchasesOpen: {} }).purchasesOpen).toEqual({ apple: true, google: true });
+  it("purchases open only when the server says true for that store AND sold data is verified AND the server is ready", () => {
+    expect(interpretHealth({ ...live, purchasesOpen: { apple: true, google: false } }).purchasesOpen).toEqual({ apple: true, google: false });
+    expect(interpretHealth({ ...live, purchasesOpen: {} }).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: false, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: true, providers: { soldVerified: true, sold: "unavailable" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
+  });
+  it("scans open only when ready, live and verified", () => {
+    expect(interpretHealth(live).scansOpen).toBe(true);
+    expect(interpretHealth({ ...live, ready: false }).scansOpen).toBe(false);
+    expect(interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" } }).scansOpen).toBe(false);
+  });
+  it("restore for existing buyers stays open when the server is ready, even before the purchase chain is verified", () => {
+    const s = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchasesOpen: { apple: false, google: false } });
+    expect(s.restoreOpen).toBe(true);
+    expect(s.purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: false, providers: {} }).restoreOpen).toBe(false);
   });
   it("garbage is unknown", () => {
     expect(interpretHealth(null)).toEqual(UNKNOWN_STATE);
@@ -48,22 +70,39 @@ describe("fetchServerState", () => {
   });
 });
 
-describe("data copy", () => {
-  it("before proof, no string claims real recorded sales", () => {
-    const text = strings(dataCopy(false)).join(" ");
-    expect(text).not.toMatch(/real sold|recorded sales|actually sold/i);
-    expect(text).toMatch(/Sample data/);
-  });
-  it("after proof, the real sold wording is allowed", () => {
-    expect(dataCopy(true).stepTwoLead).toMatch(/real sold prices/i);
-  });
+describe("data copy and the app code", () => {
   it("no dash characters anywhere in the copy", () => {
-    for (const s of [...strings(dataCopy(false)), ...strings(dataCopy(true)), ...strings(EXAMPLE)]) expect(s).not.toMatch(DASH);
+    for (const s of strings(DATA_COPY)) expect(s).not.toMatch(DASH);
   });
-  it("the look around screen says its numbers are made up and that it uses no scans", () => {
-    expect(EXAMPLE.banner).toMatch(/made up/i);
-    expect(EXAMPLE.banner).toMatch(/no scans are used/i);
-    expect(EXAMPLE.limits).toMatch(/cannot scan, save history or buy/i);
+  // The same list the verify script checks in the finished bundle. These claims and test helpers stay out of the app
+  // until real sold data, the purchase chain and durable storage are proved.
+  const FORBIDDEN = [
+    "MockPurchaseClient", "localhost:8787", "Test build, no price", "Sample data", "Not real sales", "Dev sign in", "dev:phil", "Example only",
+    "See real sold prices", "actually sold for", "from recorded sales", "Based on sold listings", "Buying is not open yet",
+  ];
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((n) => {
+      const f = join(dir, n);
+      return statSync(f).isDirectory() ? walk(f) : /\.(ts|tsx|js|json)$/.test(n) ? [f] : [];
+    });
+  it("none of the forbidden text is in app or src", () => {
+    const files = [...walk(join(__dirname, "..", "app")), ...walk(join(__dirname, "..", "src"))];
+    expect(files.length).toBeGreaterThan(20);
+    for (const f of files) {
+      const text = readFileSync(f, "utf8");
+      for (const bad of FORBIDDEN) expect(text.includes(bad), `${f} has: ${bad}`).toBe(false);
+    }
+  });
+  it("app code never imports the test helper folder", () => {
+    for (const f of [...walk(join(__dirname, "..", "app")), ...walk(join(__dirname, "..", "src"))]) {
+      expect(readFileSync(f, "utf8")).not.toMatch(/test\/helpers|mock-purchase-client/);
+    }
+  });
+  it("the app no longer asks for vibration, and the manifest blocks it", () => {
+    const cfg = JSON.parse(readFileSync(join(__dirname, "..", "app.json"), "utf8"));
+    expect(cfg.expo.android.blockedPermissions).toContain("android.permission.VIBRATE");
+    const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
+    expect(Object.keys(pkg.dependencies)).not.toContain("expo-haptics");
   });
 });
 

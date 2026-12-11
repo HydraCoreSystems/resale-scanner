@@ -21,7 +21,6 @@
     "expo-camera": "~58.0.14",
     "expo-constants": "~58.0.15",
     "expo-font": "~58.0.11",
-    "expo-haptics": "~58.0.7",
     "expo-iap": "6.4.1",
     "expo-image-manipulator": "~58.0.16",
     "expo-linking": "~58.0.16",

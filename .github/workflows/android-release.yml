@@ -4,7 +4,7 @@ name: Android Release Asset
 # It never rebuilds. It downloads the run artifact, rechecks name, size and sha256 against the request file, then releases.
 on:
   push:
-    branches: [claude/android-build-1, claude/audit-fix-1]
+    branches: [claude/android-build-1, claude/audit-fix-1, claude/audit-fix-2]
     paths: [".github/release-requests/*.env"]
   workflow_dispatch:
     inputs:

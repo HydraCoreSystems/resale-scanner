@@ -28,7 +28,11 @@ export interface ServerStatus {
   ready: boolean;
   signIn: { apple: ConfigState; google: ConfigState };
   purchases: { apple: ConfigState; google: ConfigState };
-  /** Whether the app may offer purchases for each store: the verifier is configured AND history is durable. */
+  /**
+   * Whether the app may offer purchases for each store. On a hosted server this needs ALL of: the store verifier is
+   * configured, history is durable, the server is ready, sold data is live and verified by the desk, and the desk has set
+   * PURCHASES_VERIFIED=1. Anything less means purchases are paused. Existing buyers keep what they bought.
+   */
   purchasesOpen: { apple: boolean; google: boolean };
 }
 
@@ -42,6 +46,8 @@ export interface HealthEnv {
   COMPSNIPER_KEY?: string;
   USE_MOCK_BARCODE?: string;
   SOLD_DATA_VERIFIED?: string;
+  /** Set to 1 by the desk only after the purchase chain (store verification, grant, restore, renewal) is proved by hand. */
+  PURCHASES_VERIFIED?: string;
   GOOGLE_WEB_CLIENT_ID?: string;
   GOOGLE_PLAY_PACKAGE_NAME?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL?: string;
@@ -76,6 +82,8 @@ export function buildStatus(env: HealthEnv, storeDurable: boolean, opts: BuildOp
   const googleConfigured = googlePlayOn && googleKeys.every((k) => has(env[k]));
   const googlePurchases: ConfigState = !googlePlayOn ? "sample" : googleConfigured ? "configured" : "not_configured";
 
+  const ready = !hosted || (storeDurable && opts.sessionSecret === true);
+  const provedForSale = storeDurable && ready && soldLive && env.SOLD_DATA_VERIFIED === "1" && env.PURCHASES_VERIFIED === "1";
   return {
     ok: true,
     meaning:
@@ -88,15 +96,15 @@ export function buildStatus(env: HealthEnv, storeDurable: boolean, opts: BuildOp
     },
     store: storeDurable ? "durable" : "memory",
     hosted,
-    ready: !hosted || (storeDurable && opts.sessionSecret === true),
+    ready,
     signIn: {
       apple: hosted ? (has(env.APPLE_BUNDLE_ID) ? "configured" : "not_configured") : production ? "configured" : "sample",
       google: has(env.GOOGLE_WEB_CLIENT_ID) ? "configured" : production ? "not_configured" : "sample",
     },
     purchases: { apple: applePurchases, google: googlePurchases },
     purchasesOpen: {
-      apple: applePurchases === "sample" || (applePurchases === "configured" && storeDurable),
-      google: googlePurchases === "sample" || (googlePurchases === "configured" && storeDurable),
+      apple: applePurchases === "sample" || (applePurchases === "configured" && provedForSale),
+      google: googlePurchases === "sample" || (googlePurchases === "configured" && provedForSale),
     },
   };
 }

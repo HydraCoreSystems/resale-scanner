@@ -1,5 +1,4 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
-import * as Haptics from "expo-haptics";
 import * as ImageManipulator from "expo-image-manipulator";
 import { useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -9,7 +8,7 @@ import { ApiError, api } from "../src/api";
 import { useSession } from "../src/session";
 import { WORDS_MAX, wordsCount, wordsProblem } from "../src/words";
 import { colors, layout, opacity, radius, space, type } from "../src/theme";
-import { Button, Card, ErrorCard, FieldBox, SamplePill } from "../src/ui";
+import { Button, Card, ErrorCard, FieldBox } from "../src/ui";
 
 const MAX_BYTES = 480 * 1024; // the photo match service takes 500 KB at most
 const CORNER_ARM = 26;
@@ -60,7 +59,7 @@ function FramingGuide({ mode }: { mode: "photo" | "barcode" }) {
 
 export default function ScanScreen() {
   const router = useRouter();
-  const { entitlement, setEntitlement, dataSources } = useSession();
+  const { entitlement, setEntitlement } = useSession();
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<"photo" | "barcode">("photo");
   const [busy, setBusy] = useState(false);
@@ -93,7 +92,6 @@ export default function ScanScreen() {
       const b64 = await shrinkToLimit(shot.uri);
       const r = await api.scanPhoto(b64, "image/jpeg");
       setEntitlement(r.entitlement);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       goConfirm(r.scanId, !r.nothingSolid);
     } catch (e) {
       fail(e);
@@ -115,7 +113,6 @@ export default function ScanScreen() {
         lastCode.current = "";
         return;
       }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       goConfirm(r.scanId, true);
     } catch (e) {
       lastCode.current = "";
@@ -144,7 +141,6 @@ export default function ScanScreen() {
     }
   };
 
-  const sampleSource = dataSources && Object.values(dataSources).includes("mock") ? "mock" : "real";
 
   if (!permission) return <View style={{ flex: 1, backgroundColor: colors.page }} />;
   if (!permission.granted) {
@@ -198,7 +194,6 @@ export default function ScanScreen() {
               <Text style={type.chromeLink}>Settings</Text>
             </Pressable>
           </View>
-          <SamplePill source={sampleSource} style={{ marginTop: space.md }} />
           <ErrorCard message={notice} compact style={{ marginTop: space.md }} />
         </View>
 

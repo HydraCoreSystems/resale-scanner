@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { API_URL, api } from "../src/api";
-import { dataCopy } from "../src/data-copy";
+import { DATA_COPY } from "../src/data-copy";
 import { fetchServerState, UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { platformCopy } from "../src/platform-copy";
 import { loadProductsState } from "../src/paywall-model";
@@ -11,8 +11,8 @@ import { useSession } from "../src/session";
 import { colors, layout, space, type } from "../src/theme";
 import { Button, Card, CheckMark, ErrorCard } from "../src/ui";
 
-const benefits = (soldVerified: boolean) => [
-  dataCopy(soldVerified).paywallBenefit,
+const benefits = () => [
+  DATA_COPY.paywallBenefit,
   "A clear call at the tag price, after fees and shipping.",
   "Your scan history, saved for the register.",
 ];
@@ -51,6 +51,7 @@ export default function Paywall() {
   // The server says when it cannot yet save purchases safely. Buying is closed then, before any charge happens.
   const storeKey = Platform.OS === "android" ? "google" : "apple";
   const purchasesClosed = !server.purchasesOpen[storeKey];
+  const restoreClosed = !server.restoreOpen;
 
   const buy = async (id: string) => {
     setError(null);
@@ -99,31 +100,31 @@ export default function Paywall() {
 
   return (
     <ScrollView contentContainerStyle={{ padding: layout.screenPad, paddingBottom: layout.sectionGap * 2 }}>
-      <Text style={type.screenTitle}>{entitlement && entitlement.totalRemaining === 0 ? "You are out of scans" : "Get more scans"}</Text>
+      <Text style={type.screenTitle}>{purchasesClosed ? "Your scans" : entitlement && entitlement.totalRemaining === 0 ? "You are out of scans" : "Get more scans"}</Text>
       <Text style={[type.body, { color: colors.muted, marginTop: space.sm }]}>{entitlement?.totalRemaining ?? 0} scans left right now.</Text>
       {entitlement ? (
         <Card style={{ marginTop: space.lg }}>
           <Text style={type.bodyStrong}>Your balances</Text>
           <Text style={[type.small, { marginTop: space.xs }]}>
-            Free scans: {entitlement.freeRemaining} of 5. The 5 free scans are a one time gift and do not come back.
+            Free scans: {entitlement.freeRemaining}.{purchasesClosed ? "" : " The 5 free scans are a one time gift and do not come back."}
           </Text>
           <Text style={[type.small, { marginTop: space.xs }]}>
-            Subscription scans: {entitlement.allowanceRemaining}. A subscription gives 100 scans in each 30 day window, starting with your first scan after the last window ended.
+            Subscription scans: {entitlement.allowanceRemaining}.{purchasesClosed ? "" : " A subscription gives 100 scans in each 30 day window, starting with your first scan after the last window ended."}
             {entitlement.renewsOrExpires ? ` Current plan runs to ${new Date(entitlement.renewsOrExpires).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.` : ""}
           </Text>
           <Text style={[type.small, { marginTop: space.xs }]}>Pack scans: {entitlement.packBalance}. They never expire and are used last.</Text>
-          <Text style={[type.small, { marginTop: space.xs }]}>A scan is only used when you get a usable answer. No match, too few sales or a service problem gives it back.</Text>
+          {purchasesClosed ? null : <Text style={[type.small, { marginTop: space.xs }]}>A scan is only used when you get a usable answer. No match, too few sales or a service problem gives it back.</Text>}
         </Card>
       ) : null}
 
-      <View style={{ marginTop: space.xl, gap: space.md }}>
-        {benefits(server.soldVerified).map((b) => (
+      {purchasesClosed ? null : <View style={{ marginTop: space.xl, gap: space.md }}>
+        {benefits().map((b) => (
           <View key={b} style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
             <CheckMark />
             <Text style={[type.body, { flex: 1 }]}>{b}</Text>
           </View>
         ))}
-      </View>
+      </View>}
 
       <ErrorCard message={error} style={{ marginTop: space.xxl }} />
       {pending ? (
@@ -134,14 +135,14 @@ export default function Paywall() {
       ) : null}
       {purchasesClosed ? (
         <Card style={{ marginTop: space.xxl }}>
-          <Text style={type.bodyStrong}>Buying is not open yet</Text>
+          <Text style={type.bodyStrong}>Purchases are paused</Text>
           <Text style={[type.small, { marginTop: 6 }]}>
-            Purchases are paused while we finish setting up saved history, so nothing is charged. Your free scans still work. Check back soon.
+            Purchases are paused, and no scans are for sale, until the price data and the purchase service are checked. Nothing is charged. Anyone who already bought keeps what they bought, and Restore purchases still works.
           </Text>
         </Card>
       ) : null}
 
-      <View style={{ marginTop: space.xxl, gap: layout.cardGap }}>
+      {purchasesClosed ? null : <View style={{ marginTop: space.xxl, gap: layout.cardGap }}>
         {loading ? (
           <Card style={{ alignItems: "center", padding: space.xl }}>
             <ActivityIndicator color={colors.accent} />
@@ -165,15 +166,17 @@ export default function Paywall() {
             <Button label="Buy" onPress={() => void buy(p.id)} busy={busyId === p.id} disabled={busyId !== null || purchasesClosed} style={{ marginTop: space.lg }} />
           </Card>
         ))}
-      </View>
+      </View>}
 
-      <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null || purchasesClosed} style={{ marginTop: space.sm + 6 }} />
+      <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null || restoreClosed} style={{ marginTop: space.sm + 6 }} />
 
       <View style={{ marginTop: space.lg, gap: space.xs }}>
-        <Text style={[type.caption, { lineHeight: 18 }]}>
-          {copy.renewalNotice}
-        </Text>
-        <Text style={[type.caption, { lineHeight: 18 }]}>Scan packs are one time purchases and do not expire.</Text>
+        {purchasesClosed ? null : (
+          <>
+            <Text style={[type.caption, { lineHeight: 18 }]}>{copy.renewalNotice}</Text>
+            <Text style={[type.caption, { lineHeight: 18 }]}>Scan packs are one time purchases and do not expire.</Text>
+          </>
+        )}
         <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: "/feedback", params: { context: "paywall" } })} style={{ minHeight: layout.minTouch, justifyContent: "center" }}>
           <Text style={[type.bodyStrong, { color: colors.accent }]}>Problem with a purchase? Tell us</Text>
         </Pressable>

@@ -38,6 +38,14 @@ const packed = gzipSync(result.outputFiles[0].contents, { level: 9 });
 const b64 = Buffer.from(packed).toString("base64");
 const id = createHash("sha256").update(packed).digest("hex").slice(0, 12);
 
+if (process.argv.includes("--check")) {
+  // Writes nothing. Passes only when the committed api/handler.js was built from the current server source.
+  const { readFileSync } = await import("node:fs");
+  const have = /rs-scanner-bundle-([0-9a-f]{12})\.cjs/.exec(readFileSync(join(root, "api/handler.js"), "utf8"))?.[1];
+  console.log(`current source id ${id}, committed api/handler.js id ${have}`);
+  process.exit(have === id ? 0 : 1);
+}
+
 const PARTS = 4;
 const size = Math.ceil(b64.length / PARTS);
 const sizes = [];

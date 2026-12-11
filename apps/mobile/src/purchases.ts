@@ -21,13 +21,8 @@ const iap: IapApi = {
   onError: (listener) => ExpoIap.purchaseErrorListener((e) => listener({ code: e.code, message: e.message, productId: e.productId })),
 };
 
-/**
- * The real StoreKit client, unless the explicit development flag EXPO_PUBLIC_MOCK_PURCHASES=1 is set in a development build.
- * A production build ignores the flag, so the mock can never be what a customer's phone runs.
- */
+/** The real store client. There is no other purchase client in the app. */
 export const purchases: PurchaseClient = selectPurchaseClient({
-  mockFlag: process.env.EXPO_PUBLIC_MOCK_PURCHASES,
-  isDevBuild: typeof __DEV__ !== "undefined" && __DEV__ === true,
   iap,
   platform: Platform.OS === "android" ? "android" : "ios",
 });

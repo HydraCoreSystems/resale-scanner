@@ -1,34 +1,44 @@
 /**
  * What the app reads from the server's GET /health, and what it is allowed to say because of it.
  *
- * Rule: the app calls sold prices "real recorded sales" only when the server says sold data is live AND verified
- * (the desk sets SOLD_DATA_VERIFIED=1 only after hand checks against real sales). Anything else, including a server
- * that cannot be reached or an older server that answers only {"ok":true}, gets the neutral wording.
+ * Rule: scans and purchases are offered only when the server says so in plain terms. Silence, an unreachable server
+ * or an older server that answers only {"ok":true} means closed. The desk sets SOLD_DATA_VERIFIED=1 and
+ * PURCHASES_VERIFIED=1 only after hand checks, and the server then reports purchasesOpen.
  */
 export interface ServerState {
   /** True only when the server reports sold data live and verified by hand. */
   soldVerified: boolean;
-  /** False only when the server says purchases are not safe to offer. Unknown (older server, no answer) is true, so nothing is blocked by silence. */
+  /** True only when the server says so. Unknown (older server, no answer) is closed. */
   purchasesOpen: { apple: boolean; google: boolean };
   /** True when the server says it has no sold price data or is still setting up. Scanning is not offered a promise then. */
   dataUnavailable: boolean;
   known: boolean;
+  /** Scans are promised only when the server is ready, sold data is live and the desk has verified it. */
+  scansOpen: boolean;
+  /** Restore and the sync of earlier purchases for existing buyers: needs a ready server, not a verified purchase chain. */
+  restoreOpen: boolean;
 }
 
-export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: true, google: true }, dataUnavailable: false, known: false };
+export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, scansOpen: false, restoreOpen: false };
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object") return UNKNOWN_STATE;
   const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
+  const soldVerified = b.providers?.soldVerified === true;
+  const dataUnavailable = b.ready === false || b.providers?.sold === "unavailable";
+  const known = !!b.providers || !!open;
+  const scansOpen = known && soldVerified && !dataUnavailable;
   return {
-    soldVerified: b.providers?.soldVerified === true,
+    soldVerified,
     purchasesOpen: {
-      apple: open?.apple === false ? false : true,
-      google: open?.google === false ? false : true,
+      apple: scansOpen && open?.apple === true,
+      google: scansOpen && open?.google === true,
     },
-    dataUnavailable: b.ready === false || b.providers?.sold === "unavailable",
-    known: !!b.providers || !!open,
+    dataUnavailable,
+    known,
+    scansOpen,
+    restoreOpen: known && b.ready !== false,
   };
 }
 
