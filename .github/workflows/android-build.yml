@@ -58,6 +58,23 @@ jobs:
             exit 1
           fi
 
+      - name: Check the Google web client ID is set
+        env:
+          GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          # The December 6 release shipped with this value empty, so Sign in with Google could not work for anyone.
+          # An empty value now stops the build before anything is compiled. The value is not a secret, but it is
+          # never printed in full here.
+          id="$GOOGLE_WEB_CLIENT_ID"
+          if [ -z "$id" ]; then
+            echo "::error::Repo variable GOOGLE_WEB_CLIENT_ID is empty. Sign in with Google would not work in this build. Set it under Settings, Secrets and variables, Actions, Variables, then run the workflow again."
+            exit 1
+          fi
+          case "$id" in
+            *.apps.googleusercontent.com) echo "GOOGLE_WEB_CLIENT_ID is set (${id:0:6}...apps.googleusercontent.com)" ;;
+            *) echo "::error::Repo variable GOOGLE_WEB_CLIENT_ID does not end in .apps.googleusercontent.com. Use the Web application client ID from Google Cloud."; exit 1 ;;
+          esac
+
       - name: Install
         run: npm ci
 
@@ -78,13 +95,10 @@ jobs:
         working-directory: apps/mobile
         env:
           CI: "1"
-          # The Google web client id is not a secret. The desk sets it as a repo variable. Without it the Google button
-          # shows a plain "not set up in this build" message, and the server check below still runs.
+          # The Google web client id is not a secret. The desk sets it as a repo variable, and the step above stops
+          # the build when it is empty.
           EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
         run: |
-          if [ -z "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ]; then
-            echo "::warning::Repo variable GOOGLE_WEB_CLIENT_ID is not set. Sign in with Google will not work in this build."
-          fi
           npx expo prebuild --platform android --no-install
 
       - name: Build the release AAB
@@ -104,18 +118,22 @@ jobs:
           echo "BUNDLETOOL_JAR=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
 
       - name: Verify the AAB
+        env:
+          EXPECTED_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
         run: |
           set -o pipefail
           mkdir -p out
-          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab out/2ndglance-1.0.0-1.aab
-          bash scripts/verify-aab.sh out/2ndglance-1.0.0-1.aab 2>&1 | tee out/verify-output.txt
+          name="2ndglance-$(node -p "require('./apps/mobile/app.json').expo.version")-$(node -p "require('./apps/mobile/app.json').expo.android.versionCode").aab"
+          echo "AAB_FILE=out/$name" >> "$GITHUB_ENV"
+          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "out/$name"
+          bash scripts/verify-aab.sh "out/$name" 2>&1 | tee out/verify-output.txt
 
       - name: Upload the AAB and verify output
         uses: actions/upload-artifact@v4
         with:
           name: 2ndglance-aab
           path: |
-            out/2ndglance-1.0.0-1.aab
+            out/*.aab
             out/verify-output.txt
           if-no-files-found: error
 
@@ -123,7 +141,7 @@ jobs:
         if: github.ref == 'refs/heads/claude/android-build-1'
         run: |
           set -eu
-          aab=out/2ndglance-1.0.0-1.aab
+          aab="$AAB_FILE"
           note="$RUNNER_TEMP/verify-note.md"
           {
             echo "## Verify output from GitHub Actions run ${GITHUB_RUN_ID} (commit ${GITHUB_SHA})"

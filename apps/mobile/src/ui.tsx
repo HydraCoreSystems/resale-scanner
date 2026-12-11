@@ -14,7 +14,7 @@ export function niceDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export const NOT_AN_APPRAISAL = "Based on recorded eBay sales. An estimate of what you would keep, not an appraisal.";
+export const NOT_AN_APPRAISAL = "Based on sold listings from a data service. An estimate of what you would keep, not an appraisal or a promise.";
 
 type ButtonKind = "primary" | "quiet" | "dangerQuiet";
 

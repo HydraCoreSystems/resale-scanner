@@ -7,6 +7,9 @@
 # Expected values are read from apps/mobile/app.json, never typed here:
 #   package, versionName (expo.version), versionCode (expo.android.versionCode).
 # Optional: EXPECTED_UPLOAD_SHA1 (colon separated) pins the signing certificate to the upload key.
+# Optional: EXPECTED_GOOGLE_WEB_CLIENT_ID. When set, the app code in the bundle must contain exactly that value.
+#           It is never printed in full, only its first six characters and the Google domain.
+#           With or without it, the Google client ID domain must be present in the app code.
 #
 # RULE (CramJam runs 1 and 2 failed on this): never pipe command output into grep -q. grep -q exits on the first
 # match, the writer gets SIGPIPE, and under pipefail a good bundle reads as a failed run. Every grep below is fed
@@ -65,6 +68,52 @@ sha1_of() { # first SHA1 fingerprint in keytool -printcert output
   printf '%s' "${m# }"
 }
 
+file_has() { # file_has <literal> <file>   true when the literal text is somewhere in the file. Reads the file, no pipe.
+  grep -aqF -- "$1" "$2"
+}
+
+GOOGLE_DOMAIN=".apps.googleusercontent.com"
+
+masked_client_id() { # first six characters, then the Google domain. The rest is never printed.
+  local id="$1"
+  printf '%s...%s' "${id:0:6}" "$GOOGLE_DOMAIN"
+}
+
+# app_code_checks <js bundle file> <expected client id or empty>   prints PASS and FAIL lines, returns 1 on any FAIL
+app_code_checks() {
+  local f="$1" want="${2:-}" rc=0
+  if [ ! -s "$f" ]; then printf 'FAIL  %s\n' "app code bundle is empty or unreadable"; return 1; fi
+  if file_has "$GOOGLE_DOMAIN" "$f"; then
+    printf 'PASS  %s\n' "Google client ID domain is present in the app code"
+  else
+    printf 'FAIL  %s\n' "Google client ID domain is NOT in the app code. Sign in with Google cannot work in this build."; rc=1
+  fi
+  if [ -n "$want" ]; then
+    if file_has "$want" "$f"; then
+      printf 'PASS  %s\n' "the expected Google web client ID ($(masked_client_id "$want")) is in the app code"
+    else
+      printf 'FAIL  %s\n' "the expected Google web client ID ($(masked_client_id "$want")) is NOT in the app code"; rc=1
+    fi
+  fi
+  # Fixed store prices must never be in the app code. Prices come only from the store.
+  if file_has '$9.99' "$f" || file_has '$79.99' "$f" || file_has '$2.99' "$f"; then
+    printf 'FAIL  %s\n' "a fixed store price is in the app code"; rc=1
+  else
+    printf 'PASS  %s\n' "no fixed store price is in the app code"
+  fi
+  if file_has "Best value" "$f"; then
+    printf 'FAIL  %s\n' "the Best value badge is still in the app code"; rc=1
+  else
+    printf 'PASS  %s\n' "no Best value badge in the app code"
+  fi
+  if file_has "Not real sales" "$f" && file_has "Sample data" "$f"; then
+    printf 'PASS  %s\n' "the Sample data and Not real sales labels are in the app code"
+  else
+    printf 'FAIL  %s\n' "the Sample data label text is missing from the app code"; rc=1
+  fi
+  return "$rc"
+}
+
 # ---------- main ----------
 
 main() {
@@ -113,6 +162,7 @@ main() {
   perms="$(permissions_of "$manifest")"
   if [ -n "$perms" ]; then printf '%s\n' "$perms"; else echo "(none)"; fi
   if has 'android\.permission\.RECORD_AUDIO' "$perms"; then bad "RECORD_AUDIO is declared and the app does not record audio"; else ok "RECORD_AUDIO is not declared"; fi
+  if has 'android\.permission\.USE_BIOMETRIC|android\.permission\.USE_FINGERPRINT' "$perms"; then bad "a biometric permission is declared and the app has no biometric feature"; else ok "no biometric or fingerprint permission is declared"; fi
 
   echo "== Signature =="
   local signer cert
@@ -127,6 +177,15 @@ main() {
   if [ -n "${EXPECTED_UPLOAD_SHA1:-}" ]; then
     if [ "$fp" = "$EXPECTED_UPLOAD_SHA1" ]; then ok "certificate matches the upload key SHA-1"; else bad "certificate SHA-1 '$fp' is not the upload key '$EXPECTED_UPLOAD_SHA1'"; fi
   fi
+
+  echo "== App code =="
+  local js
+  js="$(mktemp)"
+  unzip -p "$aab" base/assets/index.android.bundle > "$js" 2>/dev/null || true
+  local lines
+  lines="$(app_code_checks "$js" "${EXPECTED_GOOGLE_WEB_CLIENT_ID:-}")" || fail=1
+  printf '%s\n' "$lines"
+  rm -f "$js"
 
   echo "== Result =="
   if [ "$fail" -eq 0 ]; then echo "AAB CHECK: PASS"; return 0; fi

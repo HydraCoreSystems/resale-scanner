@@ -61,6 +61,13 @@ export class AppleIdentityVerifier implements IdentityVerifier {
   }
 }
 
+/** Used when APPLE_BUNDLE_ID is missing in a hosted build. Refuses every token. */
+export class UnconfiguredAppleVerifier implements IdentityVerifier {
+  async verify(): Promise<Identity> {
+    throw new Error("Sign in with Apple is not configured");
+  }
+}
+
 /** Development only. Accepts "dev:<name>" so the app and tests run without an Apple developer account. */
 export class DevIdentityVerifier implements IdentityVerifier {
   async verify(identityToken: string): Promise<Identity> {
@@ -83,9 +90,14 @@ export class Sessions {
       .sign(this.key);
   }
   async check(token: string): Promise<string | null> {
+    return (await this.checkFull(token))?.sub ?? null;
+  }
+  /** Account id and the time the token was issued, in ms. */
+  async checkFull(token: string): Promise<{ sub: string; issuedAtMs: number } | null> {
     try {
       const { payload } = await jwtVerify(token, this.key);
-      return payload.sub ?? null;
+      if (!payload.sub) return null;
+      return { sub: payload.sub, issuedAtMs: (payload.iat ?? 0) * 1000 };
     } catch {
       return null;
     }

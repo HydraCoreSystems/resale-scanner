@@ -3,6 +3,8 @@ import type { SoldRow, SoldStats } from "@rs/core";
 import { parsePlayReceipt } from "./play-receipt";
 
 const extra = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
+/** Longest a call may take. Price lookups can widen the window, so they get longer than the rest. */
+export const REQUEST_TIMEOUT_MS = 30000;
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "http://localhost:8787";
 
 export interface Entitlement {
@@ -20,6 +22,8 @@ export interface NameResult {
   scanId: string;
   candidates: string[];
   nothingSolid?: boolean;
+  /** False when the scan was refunded because nothing usable came back. */
+  charged?: boolean;
   dataSource: DataSource;
   entitlement: Entitlement;
 }
@@ -35,14 +39,22 @@ export interface PriceResult {
   listings: SoldRow[];
   lookbackDays: number;
   thin: boolean;
+  charged: boolean;
+  /** A plain sentence about the numbers, for example that the look back stayed short. */
+  note: string | null;
+  /** True when the vendor returned as many sales as it ever returns, so more may exist. */
+  possiblyMore: boolean;
+  rowLimit: number;
   cached: boolean;
+  fetchedAt: string | null;
   dataSource: DataSource;
+  entitlement: Entitlement;
 }
 
 export interface ScanSummary {
   id: string;
   createdAt: string;
-  kind: "photo" | "barcode";
+  kind: "photo" | "barcode" | "text";
   name: string;
   median: number | null;
   count: number | null;
@@ -56,6 +68,10 @@ export interface ScanDetail extends ScanSummary {
   stats: SoldStats | null;
   listings: SoldRow[];
   lookbackDays: number | null;
+  note: string | null;
+  possiblyMore: boolean;
+  fetchedAt: string | null;
+  thin: boolean;
 }
 
 export class ApiError extends Error {
@@ -86,8 +102,12 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
         ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}),
       },
       body: init.body ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.name === "TimeoutError") {
+      throw new ApiError("The scan service is taking too long. You were not charged for a scan that did not finish. Try again.", 0);
+    }
     throw new ApiError("No signal to the scan service. Check your connection and try again.", 0);
   }
   const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -108,7 +128,13 @@ export const api = {
   scanText: (words: string) => request<NameResult>("/v1/scans/text", { body: { words } }),
   price: (scanId: string, words: string, wholeItem = true) =>
     request<PriceResult>(`/v1/scans/${scanId}/price`, { body: { words, wholeItem } }),
-  history: () => request<{ scans: ScanSummary[] }>("/v1/scans?limit=100"),
+  history: (before?: string) =>
+    request<{ scans: ScanSummary[]; nextBefore: string | null }>(`/v1/scans?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`),
+  exportAll: () => request<unknown>("/v1/export"),
+  deleteAccount: () => request<{ ok: true; message: string }>("/v1/me", { method: "DELETE", body: { confirm: true } }),
+  signOutEverywhere: () => request<{ ok: true }>("/v1/auth/signout-all", { method: "POST", body: {} }),
+  feedback: (text: string, context: string, contact?: string) =>
+    request<{ ok: true }>("/v1/feedback", { body: { text, context, ...(contact ? { contact } : {}) } }),
   scan: (id: string) => request<ScanDetail>(`/v1/scans/${id}`),
   saveCall: (id: string, tagPrice: number, call: string) =>
     request<ScanSummary>(`/v1/scans/${id}`, { method: "PATCH", body: { tagPrice, call } }),
@@ -117,7 +143,7 @@ export const api = {
   purchase: (receipt: string) => {
     const play = parsePlayReceipt(receipt);
     return play
-      ? request<{ entitlement: Entitlement }>("/v1/purchases/google", { body: { productId: play.productId, purchaseToken: play.purchaseToken } })
-      : request<{ entitlement: Entitlement }>("/v1/purchases", { body: { signedTransaction: receipt } });
+      ? request<{ entitlement?: Entitlement; pending?: boolean; message?: string }>("/v1/purchases/google", { body: { productId: play.productId, purchaseToken: play.purchaseToken } })
+      : request<{ entitlement?: Entitlement; pending?: boolean; message?: string }>("/v1/purchases", { body: { signedTransaction: receipt } });
   },
 };

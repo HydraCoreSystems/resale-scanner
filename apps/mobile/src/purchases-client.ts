@@ -46,13 +46,13 @@ const DETAIL: Record<ProductId, { title: string; detail: string }> = {
 const SUBSCRIPTIONS = new Set([PRODUCT_MONTHLY, PRODUCT_ANNUAL]);
 
 // ---------------------------------------------------------------------------------------------
-// Mock. Tests and local development only. Its prices are the spec's and are never shown by the real client.
+// Mock. Tests and local development only. It carries no prices at all. Real prices come only from the store.
 // ---------------------------------------------------------------------------------------------
 
 const MOCK_PRODUCTS: StoreProduct[] = [
-  { id: PRODUCT_MONTHLY, ...DETAIL[PRODUCT_MONTHLY], priceText: "$9.99 per month" },
-  { id: PRODUCT_ANNUAL, ...DETAIL[PRODUCT_ANNUAL], priceText: "$79.99 per year" },
-  { id: PRODUCT_PACK, ...DETAIL[PRODUCT_PACK], priceText: "$2.99" },
+  { id: PRODUCT_MONTHLY, ...DETAIL[PRODUCT_MONTHLY], priceText: "Test build, no price" },
+  { id: PRODUCT_ANNUAL, ...DETAIL[PRODUCT_ANNUAL], priceText: "Test build, no price" },
+  { id: PRODUCT_PACK, ...DETAIL[PRODUCT_PACK], priceText: "Test build, no price" },
 ];
 
 export class MockPurchaseClient implements PurchaseClient {

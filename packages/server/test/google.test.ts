@@ -287,8 +287,15 @@ describe("POST /v1/purchases/google", () => {
   });
 
   it("grants nothing for a receipt Google does not accept", async () => {
-    const { app, token, buy } = await setup({ "productsv2/tokens": packAnswer("GPA.1", "PENDING") });
+    const { app, token, buy } = await setup({ "productsv2/tokens": packAnswer("GPA.1", "CANCELLED") });
     expect((await buy("scanner.pack25")).status).toBe(400);
+    expect((await me(app, token)).entitlement.packBalance).toBe(0);
+  });
+
+  it("a pending payment answers 202 pending and grants nothing", async () => {
+    const { app, token, buy } = await setup({ "productsv2/tokens": packAnswer("GPA.1", "PENDING") });
+    const r = await buy("scanner.pack25");
+    expect(r.status).toBe(202);
     expect((await me(app, token)).entitlement.packBalance).toBe(0);
   });
 

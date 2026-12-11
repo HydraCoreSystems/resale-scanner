@@ -29,7 +29,8 @@ function setup(over: { naming?: NamingProvider } = {}) {
   return { call, login };
 }
 
-const photo = { imageBase64: Buffer.alloc(2000, 7).toString("base64"), mime: "image/jpeg" };
+const jpegBytes = (n: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, 7)]);
+const photo = { imageBase64: jpegBytes(2000).toString("base64"), mime: "image/jpeg" };
 
 describe("naming", () => {
   it("cleans site suffixes and long titles", () => {
@@ -81,16 +82,16 @@ describe("api flow", () => {
 
     const saved = await call(`/v1/scans/${scan.json.scanId}`, { method: "PATCH", body: { tagPrice: 6, call: "buy" }, token });
     expect(saved.json.call).toBe("buy");
+    // sample data never reaches a customer's history
     const hist = await call("/v1/scans", { token });
-    expect(hist.json.scans).toHaveLength(1);
-    expect(hist.json.scans[0].tagPrice).toBe(6);
+    expect(hist.json.scans).toHaveLength(0);
   });
 
   it("thin data is reported as thin", async () => {
     const { call, login } = setup();
     const token = await login();
-    const scan = await call("/v1/scans/text", { body: { words: "thin rare widget" }, token });
-    const price = await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "thin rare widget" }, token });
+    const scan = await call("/v1/scans/text", { body: { words: "thin rare widget XW500" }, token });
+    const price = await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "thin rare widget XW500" }, token });
     expect(price.json.thin).toBe(true);
     expect(price.json.stats.count).toBeLessThan(5);
   });
@@ -155,15 +156,15 @@ describe("api flow", () => {
   it("rejects oversize photos", async () => {
     const { call, login } = setup();
     const token = await login();
-    const big = { imageBase64: Buffer.alloc(600 * 1024, 1).toString("base64"), mime: "image/jpeg" };
+    const big = { imageBase64: jpegBytes(600 * 1024).toString("base64"), mime: "image/jpeg" };
     expect((await call("/v1/scans/photo", { body: big, token })).status).toBe(413);
   });
 
   it("caps price tries per scan", async () => {
     const { call, login } = setup();
     const token = await login();
-    const scan = await call("/v1/scans/text", { body: { words: "pyrex bowl set" }, token });
-    for (let i = 0; i < 4; i++) expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex bowl set" }, token })).status).toBe(200);
-    expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex bowl set" }, token })).status).toBe(429);
+    const scan = await call("/v1/scans/text", { body: { words: "pyrex 443 bowl set" }, token });
+    for (let i = 0; i < 4; i++) expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(200);
+    expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(429);
   });
 });

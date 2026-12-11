@@ -3,10 +3,11 @@ import * as Haptics from "expo-haptics";
 import * as ImageManipulator from "expo-image-manipulator";
 import { useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, api } from "../src/api";
 import { useSession } from "../src/session";
+import { WORDS_MAX, wordsCount, wordsProblem } from "../src/words";
 import { colors, layout, opacity, radius, space, type } from "../src/theme";
 import { Button, Card, ErrorCard, FieldBox, SamplePill } from "../src/ui";
 
@@ -125,7 +126,11 @@ export default function ScanScreen() {
   };
 
   const lookUpTyped = async () => {
-    if (typed.trim().length < 3) return;
+    const problem = wordsProblem(typed);
+    if (problem) {
+      setNotice(problem);
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -146,9 +151,17 @@ export default function ScanScreen() {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page, padding: layout.screenPad, justifyContent: "center", gap: layout.cardGap }}>
         <Text style={type.screenTitle}>Camera access</Text>
-        <Text style={type.body}>The camera reads barcodes and takes the photo that names an item. Photos are not kept after the scan.</Text>
-        <Button label="Allow camera" onPress={() => void requestPermission()} />
+        <Text style={type.body}>The camera reads barcodes and takes the photo that names an item. A photo goes to an image matching service for one scan and is not saved in your account.</Text>
+        <Button label="Continue" onPress={() => void requestPermission()} />
+        {permission.canAskAgain === false ? (
+          <Button label="Open phone settings" kind="quiet" onPress={() => void Linking.openSettings().catch(() => {})} />
+        ) : null}
         <Button label="Type the item instead" kind="quiet" onPress={() => setTyping(true)} />
+        <View style={{ flexDirection: "row", gap: space.md }}>
+          <Button label="History" kind="quiet" onPress={() => router.push("/history")} style={{ flex: 1 }} />
+          <Button label="Settings" kind="quiet" onPress={() => router.push("/settings")} style={{ flex: 1 }} />
+          <Button label="Scans" kind="quiet" onPress={() => router.push("/paywall")} style={{ flex: 1 }} />
+        </View>
         {typing ? (
           <Card>
             <TypedBox typed={typed} setTyped={setTyped} onGo={lookUpTyped} busy={busy} />
@@ -253,6 +266,7 @@ function TypedBox({ typed, setTyped, onGo, busy }: { typed: string; setTyped: (s
         value={typed}
         onChangeText={setTyped}
         placeholder="Brand, name, model number"
+        maxLength={WORDS_MAX + 40}
         height={56}
         inputStyle={type.body}
         autoCapitalize="none"
@@ -260,7 +274,8 @@ function TypedBox({ typed, setTyped, onGo, busy }: { typed: string; setTyped: (s
         onSubmitEditing={onGo}
         accessibilityLabel="Item words"
       />
-      <Button label="Look it up" onPress={onGo} busy={busy} disabled={typed.trim().length < 3} />
+      <Text style={type.small}>{wordsProblem(typed) && typed.trim().length > 0 ? wordsProblem(typed) : wordsCount(typed)}</Text>
+      <Button label="Look it up" onPress={onGo} busy={busy} disabled={wordsProblem(typed) !== null} />
     </View>
   );
 }
