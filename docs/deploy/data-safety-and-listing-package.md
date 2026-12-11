@@ -17,13 +17,13 @@ DATA SAFETY FORM
 ACCOUNT DELETION DECLARATION
 
 1. In app route: Settings, Delete my account. Present in this build. Enabled only when the server reports ready exactly true. Until then the app says why it is paused.
-2. Web route: https://resale-scanner-server.vercel.app/delete-account, live only after the redeploy. It states the in app route, says what stays (a purchase record with no personal details, feedback up to 180 days), and offers a message form that reaches the desk through the feedback route when the server is ready. It does not claim a web request can find an account. Accounts carry only a Google or Apple id, with no name or email, so the page says the deletion is finished in the app.
+2. Web route: https://gatheringmoss.shop/pages/2ndglance-delete-account (published in the Shopify admin; the server copy at /delete-account exists only after a deploy). It states the in app route, says what stays (a purchase record with no personal details, feedback up to 180 days), and offers a message form that reaches the desk through the feedback route when the server is ready. It does not claim a web request can find an account. Accounts carry only a Google or Apple id, with no name or email, so the page says the deletion is finished in the app.
 3. In the console, give that address in the Data deletion URL box only after the page answers 200. Until then leave the box empty and do not declare web deletion.
 4. Deletion of partial data without deleting the account: not offered. Say no.
 
 PRIVACY POLICY URL
 
-https://resale-scanner-server.vercel.app/privacy, after it answers 200. Terms: /terms. Until both answer 200 the store cannot be given a policy URL and the app must not be submitted.
+https://gatheringmoss.shop/pages/2ndglance-privacy-policy (published in the Shopify admin, public reachability not yet read). Terms: https://gatheringmoss.shop/pages/2ndglance-terms. The server copies at /privacy and /terms exist only after a deploy.
 
 LISTING CORRECTIONS
 

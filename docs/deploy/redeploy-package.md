@@ -72,4 +72,4 @@ Read back of /health from this session is therefore not possible. The desk's rea
 UPDATE, LATER THE SAME DAY
 
 1. vercel.json (root and packages/server) now also rewrites /privacy, /terms and /delete-account to the function. Without it those pages 404 after a deploy. The five api files are unchanged (bundle id 29fd6dce0529). vercel.json is part of the deploy.
-2. The Vercel connection in this session reaches team gathering-moss with four projects, and resale-scanner-server is not one of them. See docs/deploy/PHIL_STEP_SHEET.md for the one step and docs/deploy/data-safety-and-listing-package.md for the console package.
+2. The Vercel connection in this session reaches team gathering-moss with four projects, and resale-scanner-server is not one of them. See docs/deploy/hosting-route-log.md for every route tried and docs/deploy/data-safety-and-listing-package.md for the console package.
