@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { UNKNOWN_STATE, interpretHealth } from "../src/server-state";
-import { signInView } from "../src/signin-view";
+import { signInView, signInAvailable } from "../src/signin-view";
 import { PAUSED_COPY } from "../src/data-copy";
 
 const health = (over: Record<string, unknown> = {}) => ({
@@ -57,4 +57,13 @@ describe("sign in copy matches the account door in every state", () => {
     expect(text).toContain("signInView(server, account)");
     expect(text).toContain("account.accountOpen && provider");
   });
+});
+
+it.each(["google", "apple"] as const)("requires server and device readiness for %s", provider => {
+  for (const status of [undefined, "sample", "not_configured", true, "configured"]) {
+    const state = interpretHealth(health({ signIn: { [provider]: status } }));
+    expect(signInAvailable(state, provider, false)).toBe(false);
+    expect(signInAvailable(state, provider, true)).toBe(status === "configured");
+    expect(signInAvailable({ ...state, accountOpen: false }, provider, true)).toBe(false);
+  }
 });

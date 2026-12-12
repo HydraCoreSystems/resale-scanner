@@ -533,6 +533,8 @@ export function createApp(deps: Deps) {
       acct = (await deps.store.getAccount(account.id)) ?? account;
     }
 
+    // The previous verdict belongs to the previous set of comps.
+    delete scan.call;
     scan.confirmedWords = words;
     scan.stats = stats;
     scan.listings = cleaned;
@@ -578,19 +580,20 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/v1/scans", async (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(c.req.query("limit") ?? 50) || 50)));
     const raw = c.req.query("cursor");
-    const before = c.req.query("before") || undefined;
+    const before = c.req.query("before");
+    const marker = raw ?? before;
+    const accountId = c.get("account").id;
     let cursor: ScanCursor | undefined;
-    if (raw) {
-      cursor = decodeScanCursor(raw);
-      if (!cursor) return err(c, 400, "That history page marker is not one this server wrote. Start from the top of your history.");
-    } else if (before) {
-      // nextBefore carries the same cursor, so an older build may send it back here. A bare time keeps its old
-      // meaning, strictly earlier.
-      const ms = Date.parse(before);
-      cursor = decodeScanCursor(before) ?? (Number.isFinite(ms) ? { createdAtMs: ms, id: "" } : undefined);
-      if (!cursor) return err(c, 400, "That history page marker is not one this server wrote. Start from the top of your history.");
+    if (marker !== undefined) {
+      const value = marker.split(".")[0]!;
+      if (deps.sessions.historyMarker(accountId, value) === marker) cursor = decodeScanCursor(value);
+      // Older apps return nextBefore unchanged. Accept legacy ISO times only in before.
+      else if (raw === undefined && z.string().datetime({ offset: true }).safeParse(marker).success && Number.isFinite(Date.parse(marker))) {
+        cursor = { createdAtMs: Date.parse(marker), id: "" };
+      }
+      if (!cursor || (raw !== undefined && before !== undefined)) return err(c, 400, "Invalid history page marker. Start from the top of your history.");
     }
     // Sample data never reaches a customer's history, in any build, and neither sample rows nor unreadable records
     // may shorten a page or end the list early: keep reading until the page is full or the index really ends.
@@ -606,7 +609,7 @@ export function createApp(deps: Deps) {
       cursor = page.nextCursor;
       if (rows.length >= limit || !hasMore) break;
     }
-    const nextCursor = hasMore && cursor ? encodeScanCursor(cursor) : null;
+    const nextCursor = hasMore && cursor ? deps.sessions.historyMarker(accountId, encodeScanCursor(cursor)) : null;
     return c.json({ scans: rows.map(summary), nextCursor, nextBefore: nextCursor, missingScans });
   });
 

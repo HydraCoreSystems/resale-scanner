@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTVerifyGetKey } from "jose";
 
 /** What a verified sign in token proves: the provider's stable subject id. Apple and Google subjects are kept apart by the caller. */
@@ -80,6 +81,10 @@ export class Sessions {
   private key: Uint8Array;
   constructor(secret: string) {
     this.key = new TextEncoder().encode(secret);
+  }
+  historyMarker(accountId: string, value: string): string {
+    const mac = createHmac("sha256", this.key).update(JSON.stringify(["history", accountId, value])).digest("base64url");
+    return `${value}.${mac}`;
   }
   async issue(accountId: string): Promise<string> {
     return new SignJWT({})

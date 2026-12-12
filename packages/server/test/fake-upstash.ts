@@ -47,7 +47,7 @@ export function fakeUpstash() {
         const min = bound(arg(2));
         let rows = [...(z.get(arg(0)) ?? new Map<string, number>()).entries()]
           .filter((e) => (max.open ? e[1] < max.n : e[1] <= max.n) && (min.open ? e[1] > min.n : e[1] >= min.n))
-          .sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? 1 : x[0] > y[0] ? -1 : 0));
+          .sort((x, y) => y[1] - x[1] || Buffer.compare(Buffer.from(y[0]), Buffer.from(x[0])));
         const at = a.indexOf("LIMIT");
         if (at >= 0) rows = rows.slice(Number(a[at + 1] ?? 0), Number(a[at + 1] ?? 0) + Number(a[at + 2] ?? 1000));
         return a.includes("WITHSCORES") ? rows.flatMap((e) => [e[0], String(e[1])]) : rows.map((e) => e[0]);

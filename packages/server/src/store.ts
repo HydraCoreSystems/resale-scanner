@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { SoldRow, SoldStats } from "@rs/core";
+import { z } from "zod";
+import { computeStats, type SoldRow, type SoldStats } from "@rs/core";
 
 export interface Account {
   id: string;
@@ -54,6 +55,40 @@ export interface ScanRecord {
   fetchedAt?: string;
 }
 
+// Validate persisted data before using it for rendering, charging or exporting.
+const money = z.number().finite().nonnegative();
+const storedScan = z.object({
+  id: z.string().min(1).max(200), accountId: z.string().min(1),
+  createdAt: z.string().refine(v => Date.parse(v) >= 0),
+  kind: z.enum(["photo", "barcode", "text"]), candidates: z.array(z.string()),
+  confirmedWords: z.string().optional(), dataSource: z.enum(["mock", "real"]),
+  priceCalls: z.number().int().nonnegative(), spentFrom: z.enum(["free", "allowance", "pack"]).nullable(),
+  tagPrice: money.max(100000).optional(), call: z.enum(["buy", "close_call", "pass", "not_enough_sales"]).optional(),
+  listings: z.array(z.object({
+    title: z.string(), price: money.positive(), soldDate: z.string(), shipping: money.optional(),
+    condition: z.string().optional(), url: z.string().optional(),
+  })).optional(),
+  stats: z.object({
+    count: z.number().int().nonnegative(), median: money.nullable(), low: money.nullable(),
+    high: money.nullable(), mostRecentSale: z.string().nullable(), wideSpread: z.boolean(),
+  }).optional(),
+  lookbackDays: z.number().int().positive().optional(), note: z.string().optional(),
+  possiblyMore: z.boolean().optional(), fetchedAt: z.string().optional(),
+});
+
+export function readableScan(value: unknown, id: string): value is ScanRecord {
+  const parsed = storedScan.safeParse(value);
+  if (!parsed.success || parsed.data.id !== id) return false;
+  const { stats, listings } = parsed.data;
+  if (!stats || !listings) return !stats && !listings;
+  const expected = computeStats(listings);
+  return (Object.keys(expected) as (keyof SoldStats)[]).every(k => expected[k] === stats[k]);
+}
+
+export function compareIds(a: string, b: string) {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
 /**
  * Where a scan page stopped, as values rather than a position: the created time in milliseconds and the scan id of
  * the last index entry examined. Newest first means time descending, then id descending, which is the order Redis
@@ -75,11 +110,17 @@ export interface ScanPage {
   hasMore: boolean;
 }
 
+// Legacy array callers cannot distinguish a short page from the end of history.
+export function completeScans(page: ScanPage): ScanRecord[] {
+  if (page.missing) throw new Error("Incomplete scan page");
+  return page.scans;
+}
+
 export function encodeScanCursor(c: ScanCursor): string {
   return Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
 }
 
-/** Returns undefined for anything that is not a cursor this server wrote, so routes can answer 400 instead of guessing. */
+/** Decode canonical values. The route verifies account ownership separately. */
 export function decodeScanCursor(raw: string): ScanCursor | undefined {
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
@@ -87,7 +128,8 @@ export function decodeScanCursor(raw: string): ScanCursor | undefined {
     if (!o || typeof o !== "object") return undefined;
     if (typeof o.createdAtMs !== "number" || !Number.isSafeInteger(o.createdAtMs) || o.createdAtMs < 0) return undefined;
     if (typeof o.id !== "string" || !o.id || o.id.length > 200) return undefined;
-    return { createdAtMs: o.createdAtMs, id: o.id };
+    const cursor = { createdAtMs: o.createdAtMs, id: o.id };
+    return encodeScanCursor(cursor) === raw ? cursor : undefined;
   } catch {
     return undefined;
   }
@@ -95,7 +137,7 @@ export function decodeScanCursor(raw: string): ScanCursor | undefined {
 
 /** True when an entry sorts strictly after the cursor in newest first order. No cursor means every entry. */
 export function afterScanCursor(createdAtMs: number, id: string, cursor?: ScanCursor): boolean {
-  return !cursor || createdAtMs < cursor.createdAtMs || (createdAtMs === cursor.createdAtMs && id < cursor.id);
+  return !cursor || createdAtMs < cursor.createdAtMs || (createdAtMs === cursor.createdAtMs && compareIds(id, cursor.id) < 0);
 }
 
 export interface CacheEntry {
@@ -154,7 +196,12 @@ export class FileStore implements Store {
     if (path && existsSync(path)) {
       const snap = JSON.parse(readFileSync(path, "utf8")) as Snapshot;
       snap.accounts.forEach((a) => this.accounts.set(a.id, a));
-      snap.scans.forEach((s) => this.scans.set(s.id, s));
+      snap.scans.forEach((s) => {
+        // Refuse ambiguous snapshots before a later save can overwrite records.
+        if (!s || typeof s.id !== "string" || !s.id || s.id.length > 200 || this.scans.has(s.id)
+          || typeof s.accountId !== "string" || !s.accountId) throw new Error("Invalid scan index in snapshot");
+        this.scans.set(s.id, s);
+      });
       Object.entries(snap.cache ?? {}).forEach(([k, v]) => this.cache.set(k, v));
     }
   }
@@ -219,7 +266,8 @@ export class FileStore implements Store {
     return accountId;
   }
   getScan(id: string) {
-    return this.scans.get(id);
+    const scan = this.scans.get(id);
+    return readableScan(scan, id) ? scan : undefined;
   }
   putScan(s: ScanRecord) {
     this.scans.set(s.id, s);
@@ -232,20 +280,21 @@ export class FileStore implements Store {
   scanPage(accountId: string, cursor: ScanCursor | undefined, limit: number): ScanPage {
     const all = [...this.scans.values()]
       .filter((s) => s.accountId === accountId && afterScanCursor(Date.parse(s.createdAt) || 0, s.id, cursor))
-      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || compareIds(b.id, a.id));
     const page = all.slice(0, Math.max(1, limit));
     const last = page[page.length - 1];
-    return { scans: page, nextCursor: last ? { createdAtMs: Date.parse(last.createdAt) || 0, id: last.id } : null, missing: 0, hasMore: all.length > page.length };
+    const scans = page.filter(s => readableScan(s, s.id));
+    return { scans, nextCursor: last ? { createdAtMs: Date.parse(last.createdAt) || 0, id: last.id } : null, missing: page.length - scans.length, hasMore: all.length > page.length };
   }
   listScans(accountId: string, limit: number, before?: string) {
     // A legacy before time is a cursor at the very end of that millisecond, so it stays strictly earlier.
-    return this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit).scans;
+    return completeScans(this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit));
   }
   listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
-    if (afterId === undefined) return this.scanPage(accountId, undefined, limit).scans;
-    const at = this.scans.get(afterId);
+    if (afterId === undefined) return completeScans(this.scanPage(accountId, undefined, limit));
+    const at = this.getScan(afterId);
     if (!at || at.accountId !== accountId) throw new Error("Scan cursor not found.");
-    return this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit).scans;
+    return completeScans(this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit));
   }
   getCache(key: string) {
     return this.cache.get(key);

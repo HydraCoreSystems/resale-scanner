@@ -32,3 +32,7 @@ export function signInView(server: ServerState, account: ServerState = server): 
     footnote: "A photo goes to an image matching service for one scan and is not saved in your account. Scan results are saved to your account so you can find them again.",
   };
 }
+
+export function signInAvailable(state: ServerState, provider: "google" | "apple", deviceReady: boolean) {
+  return state.accountOpen && deviceReady && state.signInConfigured?.[provider] === true;
+}

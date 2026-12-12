@@ -1,4 +1,4 @@
-import { FileStore, afterScanCursor, type Account, type CacheEntry, type ScanCursor, type ScanPage, type ScanRecord, type Store } from "./store";
+import { FileStore, completeScans, readableScan, afterScanCursor, type Account, type CacheEntry, type ScanCursor, type ScanPage, type ScanRecord, type Store } from "./store";
 
 /** Variable names are the Upstash ones. The Vercel KV names are accepted too, since the Vercel marketplace sets those. */
 export interface DurableEnv {
@@ -112,7 +112,18 @@ export class DurableStore implements Store {
     const cmds: Command[] = [["DEL", `rs:acct:${id}`], ["DEL", `rs:scans:${id}`]];
     if (a?.appleSub) cmds.push(["DEL", `rs:apple:${a.appleSub}`]);
     if (a?.googleSub) cmds.push(["DEL", `rs:google:${a.googleSub}`]);
-    for (const i of ids) cmds.push(["DEL", `rs:scan:${i}`]);
+    // A corrupt index must never authorize deleting another account's record.
+    for (let start = 0; start < ids.length; start += 100) {
+      const keys = ids.slice(start, start + 100).map(i => `rs:scan:${i}`);
+      const records = await this.r.cmd<(string | null)[]>(["MGET", ...keys]);
+      if (records.length !== keys.length) throw new Error("Incomplete scan lookup");
+      records.forEach((raw, i) => {
+        if (raw === null) return;
+        const record = JSON.parse(raw);
+        if (record?.accountId !== id || record.id !== ids[start + i]) throw new Error("Scan ownership mismatch");
+        cmds.push(["DEL", keys[i]!]);
+      });
+    }
     await this.r.pipeline(cmds);
   }
   async putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
@@ -139,8 +150,9 @@ export class DurableStore implements Store {
     const owner = await this.r.cmd<string | null>(["GET", `rs:tx:${transactionId}`]);
     return owner ?? accountId;
   }
-  getScan(id: string) {
-    return this.getJson<ScanRecord>(`rs:scan:${id}`);
+  async getScan(id: string) {
+    const scan = await this.getJson<unknown>(`rs:scan:${id}`);
+    return readableScan(scan, id) ? scan : undefined;
   }
   async putScan(s: ScanRecord) {
     await this.r.pipeline([
@@ -163,7 +175,15 @@ export class DurableStore implements Store {
     // because nothing looks it up. This is not a snapshot: a scan deleted before its page is read is simply gone.
     const pairs = (raw: string[]): { id: string; ms: number }[] => {
       const out: { id: string; ms: number }[] = [];
-      for (let i = 0; i + 1 < raw.length; i += 2) out.push({ id: String(raw[i]), ms: Number(raw[i + 1]) || 0 });
+      if (!Array.isArray(raw) || raw.length % 2) throw new Error("Incomplete scan index");
+      for (let i = 0; i < raw.length; i += 2) {
+        const id = raw[i];
+        const score = raw[i + 1];
+        const ms = Number(score);
+        if (typeof id !== "string" || !id || id.length > 200 || score == null || score === "" || !Number.isSafeInteger(ms) || ms < 0)
+          throw new Error("Invalid scan index");
+        out.push({ id, ms });
+      }
       return out;
     };
     let entries: { id: string; ms: number }[];
@@ -174,7 +194,6 @@ export class DurableStore implements Store {
       const older = same.length > want ? [] : pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, `(${cursor.createdAtMs}`, "-inf", "WITHSCORES", "LIMIT", 0, want + 1 - same.length]));
       entries = [...same, ...older];
     }
-    entries.sort((a, b) => b.ms - a.ms || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     const hasMore = entries.length > want;
     const page = entries.slice(0, want);
     const last = page[page.length - 1];
@@ -182,26 +201,28 @@ export class DurableStore implements Store {
     const raws = await this.r.cmd<(string | null)[]>(["MGET", ...page.map((e) => `rs:scan:${e.id}`)]);
     const scans: ScanRecord[] = [];
     let missing = 0;
+    if (raws.length !== page.length) throw new Error("Incomplete scan lookup");
     raws.forEach((raw, i) => {
       if (!raw) { missing++; return; }
       try {
         const s = JSON.parse(raw) as ScanRecord;
         // Valid JSON is not a readable scan: null, a wrong shape, or a record for another account or id must be
         // counted missing, never crashed on downstream or shown to this account.
-        if (!s || typeof s !== "object" || s.id !== page[i]?.id || s.accountId !== accountId || typeof s.createdAt !== "string" || !Number.isFinite(Date.parse(s.createdAt)) || !Array.isArray(s.candidates)) { missing++; return; }
+        const entry = page[i]!;
+        if (!readableScan(s, entry.id) || s.accountId !== accountId || Date.parse(s.createdAt) !== entry.ms) { missing++; return; }
         scans.push(s);
       } catch { missing++; }
     });
     return { scans, nextCursor: last ? { createdAtMs: last.ms, id: last.id } : null, missing, hasMore };
   }
   async listScans(accountId: string, limit: number, before?: string) {
-    return (await this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit)).scans;
+    return completeScans(await this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit));
   }
   async listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
-    if (afterId === undefined) return (await this.scanPage(accountId, undefined, limit)).scans;
+    if (afterId === undefined) return completeScans(await this.scanPage(accountId, undefined, limit));
     const at = await this.getScan(afterId);
     if (!at || at.accountId !== accountId) throw new Error("Scan cursor not found.");
-    return (await this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit)).scans;
+    return completeScans(await this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit));
   }
   getCache(key: string) {
     return this.getJson<CacheEntry>(`rs:cache:${key}`);
