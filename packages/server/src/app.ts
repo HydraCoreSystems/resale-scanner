@@ -1,5 +1,5 @@
 import { deletePage, privacyPage, termsPage } from "./legal-pages";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { assessQuery, cleanRows, computeStats, type SoldRow } from "@rs/core";
@@ -31,10 +31,19 @@ export interface Deps {
    * a cold start wipes. Left out (tests, local runs), nothing is guarded and /health says only ok.
    */
   status?: ServerStatus;
+  /** A live round trip to the store. When given, ready is true only while it answers. */
+  probe?: () => Promise<boolean>;
+  /** How long the probe may take before the store counts as silent. Default 2500 ms. */
+  probeTimeoutMs?: number;
+  /** Secret that hashes network addresses for the feedback limit. Default: random per process. */
+  rateSecret?: string;
   now?: () => Date;
   cacheTtlMs?: number;
 }
 
+/** Notes an hour from one network, and from everyone together. */
+const FEEDBACK_PER_NETWORK = 5;
+const FEEDBACK_GLOBAL = 120;
 const MAX_IMAGE_BYTES = 500 * 1024;
 /** The most sold rows the vendor call asks for. When a search returns this many, more sales may exist. */
 export const SOLD_ROW_LIMIT = 240;
@@ -49,6 +58,7 @@ const err = (c: Context, status: 400 | 401 | 402 | 404 | 409 | 413 | 415 | 429 |
 export function createApp(deps: Deps) {
   const app = new Hono<Env>();
   const now = deps.now ?? (() => new Date());
+  const rateSecret = deps.rateSecret ?? randomBytes(32).toString("hex");
   const ttl = deps.cacheTtlMs ?? 24 * 3600 * 1000;
 
   const sources = () => ({
@@ -69,17 +79,52 @@ export function createApp(deps: Deps) {
     seenTransactions: [],
   });
 
-  app.get("/health", (c) => c.json(deps.status ?? { ok: true }));
+  // The store check: a bounded real round trip, remembered for 30 seconds when it answers and 5 when it does not,
+  // so health cannot be used to burn the store's quota. Hosted only. Silent store means ready false.
+  let probed: { at: number; ok: boolean } | undefined;
+  let probing: Promise<boolean> | undefined;
+  const storeAnswered = (): Promise<boolean> => {
+    const probe = deps.probe;
+    if (!probe) return Promise.resolve(true);
+    if (probed && now().getTime() - probed.at < (probed.ok ? 30_000 : 5_000)) return Promise.resolve(probed.ok);
+    probing ??= (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let ok = false;
+      try {
+        ok = await Promise.race([probe(), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), deps.probeTimeoutMs ?? 2500)))]);
+      } catch {
+        ok = false;
+      }
+      if (timer) clearTimeout(timer);
+      probed = { at: now().getTime(), ok: ok === true };
+      probing = undefined;
+      return probed.ok;
+    })();
+    return probing;
+  };
+  const currentStatus = async (): Promise<ServerStatus | undefined> => {
+    const st = deps.status;
+    if (!st || !st.hosted || !deps.probe) return st;
+    if (await storeAnswered()) return { ...st, storeAnswered: true };
+    return { ...st, ready: false, storeAnswered: false, purchasesOpen: { apple: false, google: false } };
+  };
+
+  app.onError((e, c) => {
+    console.error(`[server] request failed: ${e instanceof Error ? e.name : "error"}`);
+    return c.json({ error: "The service had a problem. Nothing was charged. Try again soon." }, 500);
+  });
+
+  app.get("/health", async (c) => c.json((await currentStatus()) ?? { ok: true }));
   // Public pages for the store listing. They read the same status as /health, so they never promise what is paused.
-  const pageState = () => {
-    const st = (deps.status ?? {}) as { ready?: boolean; providers?: { sold?: string; soldVerified?: boolean }; purchasesOpen?: { apple?: boolean; google?: boolean } };
+  const pageState = async () => {
+    const st = ((await currentStatus()) ?? {}) as { ready?: boolean; providers?: { sold?: string; soldVerified?: boolean }; purchasesOpen?: { apple?: boolean; google?: boolean } };
     const ready = st.ready === true;
     const scansOpen = ready && st.providers?.soldVerified === true && st.providers?.sold === "live";
     return { ready, scansOpen, purchasesOpen: scansOpen && (st.purchasesOpen?.apple === true || st.purchasesOpen?.google === true) };
   };
-  app.get("/privacy", (c) => c.html(privacyPage(pageState())));
-  app.get("/terms", (c) => c.html(termsPage(pageState())));
-  app.get("/delete-account", (c) => c.html(deletePage(pageState())));
+  app.get("/privacy", async (c) => c.html(privacyPage(await pageState())));
+  app.get("/terms", async (c) => c.html(termsPage(await pageState())));
+  app.get("/delete-account", async (c) => c.html(deletePage(await pageState())));
 
   /** Read, change, and save an account so that two requests at the same moment cannot overwrite each other. */
   async function mutate<T>(id: string, fn: (a: Account) => { save: boolean; value: T }): Promise<{ value: T; account: Account }> {
@@ -105,14 +150,15 @@ export function createApp(deps: Deps) {
 
   // A hosted server with no durable store or no session secret refuses everything, so nothing is created that a cold start loses.
   app.use("/v1/*", async (c, next) => {
-    if (deps.status && deps.status.ready === false) {
+    const st = await currentStatus();
+    if (st && st.ready === false) {
       return err(c, 503, "The scan service is finishing setup. Nothing was charged. Try again soon.");
     }
     return next();
   });
 
   const requireScansOpen: MiddlewareHandler<Env> = async (c, next) => {
-    const status = deps.status;
+    const status = await currentStatus();
     if (status?.hosted && (status.ready !== true || status.providers?.sold !== "live" || status.providers?.soldVerified !== true)) {
       return err(c, 503, "Scanning is paused. No scan was used.");
     }
@@ -123,6 +169,13 @@ export function createApp(deps: Deps) {
   /** True when a real purchase verifier is on but history would only live in memory. */
   const purchasesPaused = (store: "apple" | "google") =>
     !!deps.status && deps.status.store === "memory" && deps.status.purchases[store] === "configured";
+
+  /** Grants follow the same desk switches health shows. A hosted server grants nothing while purchases are closed for that store. */
+  const requirePurchasesOpen = (store: "apple" | "google"): MiddlewareHandler<Env> => async (c, next) => {
+    const st = await currentStatus();
+    if (st?.hosted && st.purchasesOpen?.[store] !== true) return err(c, 503, "Purchases are paused. Nothing was granted.");
+    return next();
+  };
 
   app.post("/v1/auth/apple", async (c) => {
     const body = z.object({ identityToken: z.string().min(5) }).safeParse(await c.req.json().catch(() => null));
@@ -168,6 +221,13 @@ export function createApp(deps: Deps) {
       .object({ text: z.string().trim().min(3).max(2000), contact: z.string().trim().max(200).optional(), context: z.string().trim().max(60).optional() })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Write a few words, up to 2000 characters.");
+    // Limit by a keyed hash of the network address (never the address itself), plus one ceiling for everybody.
+    const ip = (c.req.header("x-forwarded-for") ?? "").split(",")[0]?.trim() || c.req.header("x-real-ip") || "unknown";
+    const who = createHmac("sha256", rateSecret).update(ip).digest("hex").slice(0, 24);
+    const nowMs = now().getTime();
+    if ((await deps.store.hit(`fb:${who}`, 3600, nowMs)) > FEEDBACK_PER_NETWORK || (await deps.store.hit("fb:all", 3600, nowMs)) > FEEDBACK_GLOBAL) {
+      return err(c, 429, "Too many notes were sent just now. Please try again in about an hour.");
+    }
     const h = c.req.header("Authorization") ?? "";
     const t = h.startsWith("Bearer ") ? await deps.sessions.check(h.slice(7)) : null;
     await deps.store.putFeedback({ id: randomUUID(), at: now().toISOString(), ...body.data, ...(t ? { accountId: t } : {}) });
@@ -566,7 +626,7 @@ export function createApp(deps: Deps) {
 
   // Apple purchases
 
-  app.post("/v1/purchases", async (c) => {
+  app.post("/v1/purchases", requirePurchasesOpen("apple"), async (c) => {
     const account = c.get("account");
     const body = z.object({ signedTransaction: z.string().min(5) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Missing purchase receipt.");
@@ -584,7 +644,7 @@ export function createApp(deps: Deps) {
   });
 
   // Google Play purchases. Verified with Google; the phone's word alone grants nothing.
-  app.post("/v1/purchases/google", async (c) => {
+  app.post("/v1/purchases/google", requirePurchasesOpen("google"), async (c) => {
     const account = c.get("account");
     const body = z.object({ productId: z.string().min(3).max(100), purchaseToken: z.string().min(5).max(4096) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return err(c, 400, "Missing purchase receipt.");

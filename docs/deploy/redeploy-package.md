@@ -1,4 +1,4 @@
-# Hosted server redeploy package, versionCode 6 line
+# Hosted server redeploy package, versionCode 7 line
 
 For the desk. Claude cannot deploy (the Vercel call was refused with 403 earlier), so this is the package and the proof that goes with it.
 
@@ -73,3 +73,10 @@ UPDATE, LATER THE SAME DAY
 
 1. vercel.json (root and packages/server) now also rewrites /privacy, /terms and /delete-account to the function. Without it those pages 404 after a deploy. The five api files are unchanged (bundle id 29fd6dce0529). vercel.json is part of the deploy.
 2. The Vercel connection in this session reaches team gathering-moss with four projects, and resale-scanner-server is not one of them. See docs/deploy/hosting-route-log.md for every route tried and docs/deploy/data-safety-and-listing-package.md for the console package.
+
+UPDATE, DECEMBER 12, 2026 (versionCode 7 line)
+
+1. The package changed: api/handler.js id 8555e88f4c40 with api/_p0.js to api/_p3.js, plus root vercel.json. Deploy branch deploy/2ndglance-server must be refreshed from the commit named in docs/build-reports/audit-fix-4.md before the desk deploys.
+2. /health now reports storeAnswered. ready is true only while a real write and read of one named key (rs:health, expires in 120 seconds) answers, checked at most once every 30 seconds when it answers and every 5 when it does not, with a 2.5 second bound. Remote proof checks that ready true comes with storeAnswered true.
+3. /v1 purchase routes answer 503 while purchasesOpen is false for that store, so no receipt grants while health says closed.
+4. Feedback is limited to 5 notes an hour per hashed network address and 120 an hour in all, counters in the store under rs:rl, no raw address kept.

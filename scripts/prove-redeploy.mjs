@@ -117,6 +117,7 @@ async function runRemote(base) {
   console.log(`remote health: hosted=${h.hosted} ready=${h.ready} store=${h.store} sold=${h.providers?.sold} soldVerified=${h.providers?.soldVerified} purchasesOpen=${JSON.stringify(h.purchasesOpen)}`);
   check(h.hosted === true, "the deployed server is the new hosted build (older builds do not report hosted)");
   check(h.store === "durable" || h.ready === false, "the store is durable, or the server refuses to run");
+  check(h.ready !== true || h.storeAnswered === true, "ready true comes with storeAnswered true, a real store write and read just answered (builds before the round trip never report storeAnswered)");
   judge("remote", results, h.ready === false ? false : undefined);
 }
 

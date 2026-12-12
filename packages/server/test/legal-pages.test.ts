@@ -61,4 +61,19 @@ describe("public privacy, terms and deletion pages", () => {
     expect(t).toContain("Scanning is open.");
     expect(t).toContain("Purchases are open.");
   });
+  it("name what deletion leaves and what export leaves out, and carry no buyer continuity promise", async () => {
+    const { app } = await buildApp({});
+    const del = await (await app.request("/delete-account")).text();
+    expect(del).toMatch(/180 days/);
+    expect(del).toMatch(/internal account identifier/);
+    expect(del).toMatch(/up to 3 days/);
+    expect(del).toMatch(/does not include feedback notes/);
+    for (const path of ["/privacy", "/terms", "/delete-account"]) {
+      const html = await (await app.request(path)).text();
+      expect(html).not.toMatch(/already bought|keeps what they bought|no personal details|paused while the service is checked/i);
+    }
+    const priv = await (await app.request("/privacy")).text();
+    expect(priv).toMatch(/Vercel/);
+    expect(priv).toMatch(/Upstash/);
+  });
 });

@@ -118,6 +118,21 @@ export class DurableStore implements Store {
   async putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
     await this.r.cmd(["SET", `rs:fb:${f.id}`, JSON.stringify(f), "EX", 60 * 60 * 24 * 180]);
   }
+  async hit(key: string, windowSeconds: number) {
+    const k = `rs:rl:${key}`;
+    const n = Number(await this.r.cmd<number>(["INCR", k]));
+    if (n === 1) await this.r.cmd(["EXPIRE", k, windowSeconds]);
+    return n;
+  }
+  /** One write and one read of a single named key that expires, in one round trip. True only when both succeed. */
+  async ping() {
+    try {
+      const out = await this.r.pipeline([["SET", "rs:health", "1", "EX", 120], ["GET", "rs:health"]]);
+      return out[0] === "OK" && String(out[1]) === "1";
+    } catch {
+      return false;
+    }
+  }
   async claimTransaction(transactionId: string, accountId: string) {
     const set = await this.r.cmd<string | null>(["SET", `rs:tx:${transactionId}`, accountId, "NX"]);
     if (set === "OK") return accountId;

@@ -156,8 +156,8 @@ describe("Android permissions are blocked, not merely unused", () => {
     expect(camera?.[1]?.recordAudioAndroid).toBe(false);
   });
 
-  it("keeps versionCode 6 and ships no haptics package", () => {
-    expect(android.versionCode).toBe(6);
+  it("keeps versionCode 7 and ships no haptics package", () => {
+    expect(android.versionCode).toBe(7);
     const pkg = JSON.parse(readFileSync(join(MOBILE, "package.json"), "utf8"));
     expect(Object.keys(pkg.dependencies)).not.toContain("expo-haptics");
     expect(Object.keys(pkg.devDependencies ?? {})).not.toContain("expo-haptics");

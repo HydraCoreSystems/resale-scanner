@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { serverCheck, api } from "../src/api";
 import { buyAndVerify, ifRestoreOpen } from "../src/server-gate";
+import { balanceView } from "../src/balance";
+import { paywallView } from "../src/paywall-view";
 import { DATA_COPY, PAUSED_COPY } from "../src/data-copy";
 import { UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { platformCopy } from "../src/platform-copy";
@@ -31,7 +33,7 @@ export default function Paywall() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
-  const { syncPurchases } = useSession();
+  const { syncPurchases, unavailable } = useSession();
 
   const loadProducts = () => {
     setLoading(true);
@@ -52,8 +54,9 @@ export default function Paywall() {
 
   // The server says when it cannot yet save purchases safely. Buying is closed then, before any charge happens.
   const storeKey = Platform.OS === "android" ? "google" : "apple";
-  const purchasesClosed = !server.purchasesOpen[storeKey];
-  const restoreClosed = !server.restoreOpen;
+  const view = paywallView(server, storeKey);
+  const { purchasesClosed, restoreClosed } = view;
+  const balance = balanceView(entitlement, unavailable, server.scansOpen);
 
   const recheck = async () => {
     const state = await serverCheck.recheck();
@@ -94,7 +97,7 @@ export default function Paywall() {
     setError(null);
     setBusyId("restore");
     try {
-      const gated = await ifRestoreOpen(recheck, () => purchases.restore());
+      const gated = await ifRestoreOpen(recheck, storeKey, () => purchases.restore());
       if (!gated.sent) {
         setError(PAUSED_COPY.restoreBlocked);
         return;
@@ -124,8 +127,8 @@ export default function Paywall() {
   return (
     <ScrollView contentContainerStyle={{ padding: layout.screenPad, paddingBottom: layout.sectionGap * 2 }}>
       <Text style={type.screenTitle}>{purchasesClosed ? "Your scans" : entitlement && entitlement.totalRemaining === 0 ? "You are out of scans" : "Get more scans"}</Text>
-      <Text style={[type.body, { color: colors.muted, marginTop: space.sm }]}>{entitlement?.totalRemaining ?? 0} scans left right now.</Text>
-      {entitlement ? (
+      <Text style={[type.body, { color: colors.muted, marginTop: space.sm }]}>{balance.text}</Text>
+      {entitlement && balance.known && server.scansOpen ? (
         <Card style={{ marginTop: space.lg }}>
           <Text style={type.bodyStrong}>Your balances</Text>
           <Text style={[type.small, { marginTop: space.xs }]}>
@@ -160,8 +163,7 @@ export default function Paywall() {
         <Card style={{ marginTop: space.xxl }}>
           <Text style={type.bodyStrong}>Purchases are paused</Text>
           <Text style={[type.small, { marginTop: 6 }]}>
-            {server.answered ? PAUSED_COPY.purchaseBody : PAUSED_COPY.purchaseUnreachable}
-            {restoreClosed ? " Restore purchases is paused too until the service is checked, so the button below is off for now." : " Restore purchases is available for earlier purchases."}
+            {view.closedBody}
           </Text>
         </Card>
       ) : null}
@@ -192,7 +194,7 @@ export default function Paywall() {
         ))}
       </View>}
 
-      <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null || restoreClosed} style={{ marginTop: space.sm + 6 }} />
+      {view.showRestoreButton ? <Button label="Restore purchases" kind="quiet" onPress={() => void restore()} busy={busyId === "restore"} disabled={busyId !== null || restoreClosed} style={{ marginTop: space.sm + 6 }} /> : null}
 
       <View style={{ marginTop: space.lg, gap: space.xs }}>
         {purchasesClosed ? null : (

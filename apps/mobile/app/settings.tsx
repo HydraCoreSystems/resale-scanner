@@ -5,6 +5,7 @@ import Constants from "expo-constants";
 import { Alert, Linking, Platform, ScrollView, Share, Text, View } from "react-native";
 import { accountCheck, api } from "../src/api";
 import { accountActions } from "../src/account-actions";
+import { balanceView } from "../src/balance";
 import { UNKNOWN_STATE, type ServerState } from "../src/server-state";
 import { RULES, parseSetting } from "../src/settings-validate";
 import { manageSubscriptionsUrl } from "../src/platform-copy";
@@ -27,7 +28,7 @@ const FIELDS: Field[] = [
 export default function Settings() {
   const router = useRouter();
   const { settings, loaded, update } = useVerdictSettings();
-  const { entitlement, signOut } = useSession();
+  const { entitlement, signOut, unavailable } = useSession();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [door, setDoor] = useState<ServerState>(UNKNOWN_STATE);
@@ -126,7 +127,7 @@ export default function Settings() {
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.md }}>
             <Text style={type.bodyStrong}>{paid ? "Subscribed" : "Free plan"}</Text>
             <Pill
-              label={`${entitlement?.totalRemaining ?? 0} scans left`}
+              label={balanceView(entitlement, unavailable, door.scansOpen).text}
               ground={paid ? colors.accentTint : colors.field}
               textColor={paid ? colors.accent : colors.muted}
             />

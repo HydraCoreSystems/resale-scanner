@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { syncOwnedPurchases } from "./sync-purchases";
 import { purchases } from "./purchases";
@@ -11,6 +12,8 @@ interface Session {
   ready: boolean;
   signedIn: boolean;
   entitlement: Entitlement | null;
+  /** True when the last read of the account failed with a dropped signal or a server error. The balance is then unknown, never zero. */
+  unavailable: boolean;
   dataSources: Record<string, DataSource> | null;
   signIn: (identityToken: string, provider?: "apple" | "google") => Promise<void>;
   signOut: () => Promise<void>;
@@ -25,6 +28,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [dataSources, setDataSources] = useState<Record<string, DataSource> | null>(null);
 
   const signOut = useCallback(async () => {
@@ -32,20 +36,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
     setSignedIn(false);
     setEntitlement(null);
+    setUnavailable(false);
   }, []);
 
   const refresh = useCallback(async () => {
-    const me = await api.me();
-    setEntitlement(me.entitlement);
-    setDataSources(me.dataSources);
+    try {
+      const me = await api.me();
+      setEntitlement(me.entitlement);
+      setDataSources(me.dataSources);
+      setUnavailable(false);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) setUnavailable(true);
+      throw e;
+    }
   }, []);
 
   /** Rechecks owned store purchases so a renewal lands without a Restore tap. Quiet on every failure. */
   const syncPurchases = useCallback(async () => {
     // Gated here, in the one place every caller uses, so launch, sign in and paywall entry can never
-    // send receipts to an older, unknown or unreachable server. Existing buyers keep what they bought;
-    // the sync simply waits for a ready server.
-    const gated = await ifRestoreOpen(() => serverCheck.recheck(), () => syncOwnedPurchases({
+    // send receipts to a server that will not grant them. The sync waits until that store is open.
+    const gated = await ifRestoreOpen(() => serverCheck.recheck(), Platform.OS === "android" ? "google" : "apple", () => syncOwnedPurchases({
       owned: () => purchases.restore(),
       send: (receipt) => api.purchase(receipt),
       close: (receipt) => purchases.finishRestored?.(receipt) ?? Promise.resolve(),
@@ -93,8 +103,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [syncPurchases]);
 
   const value = useMemo(
-    () => ({ ready, signedIn, entitlement, dataSources, signIn, signOut, refresh, syncPurchases, setEntitlement }),
-    [ready, signedIn, entitlement, dataSources, signIn, signOut, refresh, syncPurchases],
+    () => ({ ready, signedIn, entitlement, unavailable, dataSources, signIn, signOut, refresh, syncPurchases, setEntitlement }),
+    [ready, signedIn, entitlement, unavailable, dataSources, signIn, signOut, refresh, syncPurchases],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

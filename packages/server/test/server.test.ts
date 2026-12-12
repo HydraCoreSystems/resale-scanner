@@ -214,14 +214,17 @@ describe("hosted scan authorization", () => {
     expect((await call(`/v1/scans/${path}`, { body, token })).status).toBe(200);
   });
 
-  it("still verifies an earlier receipt when hosted scans and new purchases are paused", async () => {
+  it("grants nothing from any receipt while hosted purchases are closed, because a restore cannot be told from a new purchase", async () => {
+    // A receipt for an old pack cannot be proved to be unspent: the durable store started empty on December 11, 2026, so granting it
+    // would hand back scans that may already have been used. Until the desk proves a restore path, the grant stays closed.
     const status = hosted();
     status.providers.soldVerified = false;
     status.purchasesOpen = { apple: false, google: false };
     const { call, login } = setup({ status });
     const token = await login();
     const receipt = await call("/v1/purchases", { body: { signedTransaction: "mock:scanner.pack25:hosted-restore" }, token });
-    expect(receipt.status).toBe(200);
-    expect(receipt.json.entitlement.packBalance).toBe(25);
+    expect(receipt.status).toBe(503);
+    const me = await call("/v1/me", { token, method: "GET" });
+    expect(me.json.entitlement.packBalance).toBe(0);
   });
 });

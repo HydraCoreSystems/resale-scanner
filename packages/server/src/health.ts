@@ -26,6 +26,8 @@ export interface ServerStatus {
    */
   hosted: boolean;
   ready: boolean;
+  /** Present when the server checks its store live: true means a real write and read just answered. ready is false when it did not. */
+  storeAnswered?: boolean;
   signIn: { apple: ConfigState; google: ConfigState };
   purchases: { apple: ConfigState; google: ConfigState };
   /**

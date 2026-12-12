@@ -82,6 +82,10 @@ export interface Store {
   listScans(accountId: string, limit: number, before?: string): MaybePromise<ScanRecord[]>;
   getCache(key: string): MaybePromise<CacheEntry | undefined>;
   putCache(key: string, e: CacheEntry): MaybePromise<void>;
+  /** Counts one hit on a named counter that forgets itself after windowSeconds. Returns the count so far in the window. Holds no user data. */
+  hit(key: string, windowSeconds: number, nowMs: number): MaybePromise<number>;
+  /** A bounded round trip that proves the store answers reads and writes. Writes one named key that expires. Never throws. */
+  ping?(): Promise<boolean>;
 }
 
 interface Snapshot {
@@ -149,6 +153,16 @@ export class FileStore implements Store {
   }
   putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
     this.feedback.push(f);
+  }
+  private counters = new Map<string, { n: number; until: number }>();
+  hit(key: string, windowSeconds: number, nowMs: number) {
+    const c = this.counters.get(key);
+    if (!c || c.until <= nowMs) {
+      this.counters.set(key, { n: 1, until: nowMs + windowSeconds * 1000 });
+      return 1;
+    }
+    c.n += 1;
+    return c.n;
   }
   claimTransaction(transactionId: string, accountId: string) {
     const owner = this.tx.get(transactionId);

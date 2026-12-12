@@ -15,7 +15,7 @@ describe("interpretHealth", () => {
     expect(s.known).toBe(false);
     expect(s.scansOpen).toBe(false);
     expect(s.purchasesOpen).toEqual({ apple: false, google: false });
-    expect(s.restoreOpen).toBe(false);
+    expect(s.restoreOpen).toEqual({ apple: false, google: false });
   });
   it("no answer at all is closed", () => {
     expect(UNKNOWN_STATE.scansOpen).toBe(false);
@@ -38,11 +38,11 @@ describe("interpretHealth", () => {
     expect(interpretHealth({ ...live, ready: false }).scansOpen).toBe(false);
     expect(interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" } }).scansOpen).toBe(false);
   });
-  it("restore for existing buyers stays open when the server is ready, even before the purchase chain is verified", () => {
-    const s = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchasesOpen: { apple: false, google: false } });
-    expect(s.restoreOpen).toBe(true);
+  it("restore stays closed on a ready server until that store is configured and verified open", () => {
+    const s = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
+    expect(s.restoreOpen).toEqual({ apple: false, google: false });
     expect(s.purchasesOpen).toEqual({ apple: false, google: false });
-    expect(interpretHealth({ ready: false, providers: {} }).restoreOpen).toBe(false);
+    expect(interpretHealth({ ready: false, providers: {} }).restoreOpen).toEqual({ apple: false, google: false });
   });
   it("garbage is unknown", () => {
     expect(interpretHealth(null)).toEqual({ ...UNKNOWN_STATE, answered: true });
@@ -128,7 +128,7 @@ describe("strict health shape", () => {
     const state = interpretHealth({ ready: true, providers: { soldVerified: true, sold }, purchasesOpen: { apple: true, google: true } });
     expect(state.scansOpen).toBe(false);
     expect(state.purchasesOpen).toEqual({ apple: false, google: false });
-    expect(state.restoreOpen).toBe(true);
+    expect(state.restoreOpen).toEqual({ apple: false, google: false });
   });
 
   it("requires an actual boolean true for each store", () => {

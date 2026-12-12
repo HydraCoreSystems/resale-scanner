@@ -66,7 +66,7 @@ describe("ready must be exactly true", () => {
     for (const ready of [undefined, false, "true", 1, null]) {
       const s = interpretHealth({ ready, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: true, google: true } });
       expect(s.scansOpen).toBe(false);
-      expect(s.restoreOpen).toBe(false);
+      expect(s.restoreOpen).toEqual({ apple: false, google: false });
       expect(s.purchasesOpen).toEqual({ apple: false, google: false });
     }
     expect(interpretHealth(live).scansOpen).toBe(true);
@@ -75,18 +75,24 @@ describe("ready must be exactly true", () => {
 
 describe("purchase sync is gated", () => {
   // Not the whole closed list: a ready server with no sold data still owes existing buyers their sync.
-  for (const [name, server] of CLOSED.filter(([, s]) => !s.restoreOpen)) {
+  for (const [name, server] of CLOSED.filter(([, s]) => !s.restoreOpen.apple)) {
     it(`no receipt is sent on ${name}`, async () => {
       let calls = 0;
-      const r = await ifRestoreOpen(async () => server, async () => ++calls);
+      const r = await ifRestoreOpen(async () => server, "apple", async () => ++calls);
       expect(r.sent).toBe(false);
       expect(calls).toBe(0);
     });
   }
-  it("an existing buyer still syncs on a ready server before purchases open", async () => {
-    const ready = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchasesOpen: { apple: false, google: false } });
+  it("no earlier purchase is sent to a ready server while that store is closed, because the server grants nothing then", async () => {
+    const ready = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
     expect(ready.purchasesOpen).toEqual({ apple: false, google: false });
-    expect((await ifRestoreOpen(async () => ready, async () => "synced"))).toMatchObject({ sent: true, value: "synced" });
+    for (const store of ["apple", "google"] as const) {
+      expect(await ifRestoreOpen(async () => ready, store, async () => "synced")).toMatchObject({ sent: false });
+    }
+  });
+  it("a store that is configured, verified and open syncs", async () => {
+    const open = interpretHealth({ ready: true, providers: { soldVerified: true, sold: "live" }, purchases: { apple: "configured", google: "configured" }, purchasesOpen: { apple: true, google: true } });
+    expect(await ifRestoreOpen(async () => open, "google", async () => "synced")).toMatchObject({ sent: true, value: "synced" });
   });
 });
 
@@ -126,7 +132,8 @@ describe("the screens really use the gate", () => {
   });
   it("restore copy never promises a disabled button works", () => {
     const s = read("app", "paywall.tsx");
-    expect(s).toMatch(/restoreClosed \? " Restore purchases is paused too/);
+    expect(s).toContain("paywallView(");
+    expect(s).toMatch(/view\.showRestoreButton \?/);
     expect(s).not.toMatch(/keeps what they bought, and Restore purchases still works/);
   });
   it("no network state permission is asked for, and the version code moved past 4", () => {

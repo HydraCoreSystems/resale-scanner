@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { accountCheck, serverCheck } from "./api";
-import { DATA_COPY, PAUSED_COPY } from "./data-copy";
+import { PAUSED_COPY } from "./data-copy";
+import { signInView } from "./signin-view";
 import FeedbackForm from "./FeedbackForm";
 import { PRIVACY, TERMS } from "./legal-text";
 import GoogleButton from "./GoogleButton";
@@ -31,12 +32,7 @@ export default function SignIn() {
     void accountCheck.recheck().then(setAccount);
   }, []);
 
-  const copy = DATA_COPY;
-  const STEPS: { lead: string; rest: string }[] = [
-    { lead: "Name the item.", rest: "A photo, a barcode, or typed words." },
-    { lead: copy.stepTwoLead, rest: copy.stepTwoRest },
-    { lead: "Get the call.", rest: "Buy, Close call, or Pass at the tag price, after fees and shipping." },
-  ];
+  const view = signInView(server);
 
   useEffect(() => {
     if (provider === "apple") void AppleAuthentication.isAvailableAsync().then(setAppleOk);
@@ -110,16 +106,16 @@ export default function SignIn() {
         </View>
         <Text style={[type.wordmark, { marginTop: space.lg }]}>2ndGlance</Text>
         <Text style={[type.body, { color: colors.muted, marginTop: space.md }]}>
-          {copy.intro}
+          {view.intro}
         </Text>
-        {server.scansOpen ? (
+        {view.showFreePill ? (
           <View style={{ alignSelf: "flex-start", marginTop: space.lg, backgroundColor: colors.freePill, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14 }}>
             <Text style={type.freePillText}>You get 5 free scans in total. They do not renew. No card needed.</Text>
           </View>
         ) : null}
 
-        <Card style={{ marginTop: 28, gap: 14 }}>
-          {STEPS.map((s, i) => (
+        {view.steps.length > 0 ? <Card style={{ marginTop: 28, gap: 14 }}>
+          {view.steps.map((s, i) => (
             <View key={s.lead} style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
               <View style={{ width: 28, height: 28, borderRadius: radius.pill, backgroundColor: colors.accentTint, alignItems: "center", justifyContent: "center" }}>
                 <Text style={type.stepNumber}>{i + 1}</Text>
@@ -129,7 +125,7 @@ export default function SignIn() {
               </Text>
             </View>
           ))}
-        </Card>
+        </Card> : null}
 
         {!server.scansOpen ? (
           <Card style={{ marginTop: 28 }}>
@@ -170,7 +166,7 @@ export default function SignIn() {
 
         <View style={{ flex: 1, minHeight: space.xxl }} />
         <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl }]}>
-          A photo goes to an image matching service for one scan and is not saved in your account. Scan results are saved to your account so you can find them again.
+          {view.footnote}
         </Text>
         <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl }]} onPress={() => setPanel("legal")}>
           Privacy and terms

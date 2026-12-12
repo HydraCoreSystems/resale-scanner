@@ -46,5 +46,7 @@ export function createServerlessApp() {
     status: buildStatus(env, durable, { hosted: true, sessionSecret: secret.length >= 16 }),
     sessions: new Sessions(secret || randomBytes(32).toString("hex")),
     purchases,
+    probe: durable ? () => (store.ping ? store.ping() : Promise.resolve(false)) : undefined,
+    rateSecret: secret || undefined,
   });
 }

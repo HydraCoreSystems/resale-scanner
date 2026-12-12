@@ -17,8 +17,12 @@ export interface ServerState {
   answered: boolean;
   /** Scans are promised only when the server is ready, sold data is live and the desk has verified it. */
   scansOpen: boolean;
-  /** Restore and the sync of earlier purchases for existing buyers: needs a ready server, not a verified purchase chain. */
-  restoreOpen: boolean;
+  /**
+   * Restore and the sync of earlier purchases, per store. Open only when the server is ready, that store's verifier is
+   * configured and the desk has verified the purchase chain, because the server grants nothing otherwise. A closed
+   * door is never shown as an enabled button.
+   */
+  restoreOpen: { apple: boolean; google: boolean };
   /**
    * Sign in, history, export, deletion, sign out of every device and feedback. Needs a server that says ready exactly true,
    * which means durable storage and a session secret are in place. It does not need sold data or purchases to be verified.
@@ -26,11 +30,11 @@ export interface ServerState {
   accountOpen: boolean;
 }
 
-export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: false, accountOpen: false };
+export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: { apple: false, google: false }, accountOpen: false };
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ...UNKNOWN_STATE, answered: true };
-  const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown } };
+  const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown }; purchases?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
   const soldVerified = b.providers?.soldVerified === true;
   const dataUnavailable = b.ready === false || b.providers?.sold === "unavailable";
@@ -47,7 +51,10 @@ export function interpretHealth(body: unknown): ServerState {
     known,
     answered: true,
     scansOpen,
-    restoreOpen: known && b.ready === true,
+    restoreOpen: {
+      apple: known && b.ready === true && b.purchases?.apple === "configured" && open?.apple === true,
+      google: known && b.ready === true && b.purchases?.google === "configured" && open?.google === true,
+    },
     accountOpen: known && b.ready === true,
   };
 }

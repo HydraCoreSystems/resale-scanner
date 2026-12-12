@@ -1,0 +1,15 @@
+# 2ndGlance Android versionCode 7 build report
+
+1. Commit, build run, bundle size and SHA 256 are in the release request file .github/release-requests/2ndglance-android-1.0.0-7.env and the release notes, because they are known only after the build.
+2. Tests run in the sandbox: core 28, server 153, mobile 185 passed. Verify script tests 60 passed. tsc clean in all three packages. Hosted bundle check matched (id 8555e88f4c40). Local redeploy proof: PASS.
+3. Desk fix list traced:
+   1. Health ready: now true only after a real write and read of one key (rs:health, expires in 120 seconds), bounded at 2.5 seconds, cached 30 seconds when it answers and 5 when it does not, no user data. A silent store gives ready false. Errors answer a plain JSON 500 with no stack and no secret. Live proof of the Redis round trip is NOT done: it needs the desk to deploy this package. Remote proof now checks that ready true comes with storeAnswered true.
+   2. Restore: the button shows only when that platform verifier is configured and that store's purchasesOpen is true. Otherwise it is hidden and the paywall says purchases are paused. Tested at the screen seam (paywall view, session gate).
+   3. Purchase grants: both purchase routes answer 503 while purchasesOpen is false for that store. No tested restore path exists that can prove an old receipt unspent, because the durable store started empty on Dec 11 2026. So an Apple receipt does not grant while health says closed. The desk test that expected a grant was rewritten to expect 503 and a zero balance.
+   4. Legal text: one source (packages/core/src/legal.ts), used by the phone and the server pages. Stale paused lines and every buyer continuity promise removed. Export and deletion wording says what is and is not included and what remains (feedback up to 180 days, transaction record tied to an internal account identifier, price cache up to 3 days). Vercel and Upstash paragraphs added. Earlier version paragraph added.
+   5. Sign in while paused: the photograph and price steps and the free pill are gone. Only the paused card shows.
+   6. Feedback limit: 5 notes an hour per hashed network address and 120 an hour overall, counters in the durable store, no raw address kept, honest 429 words.
+   7. Session 500: the shell shows that the service is unavailable, never a zero balance.
+   8. Permissions: app.json declares only CAMERA. BILLING arrives through the purchases library manifest merge. While scanning and purchases are closed, neither is used by any open feature. They are kept so the vendor data landing does not need a new build. This is a decision for Phil and the desk: removing them is possible but would need a new bundle and a Play permission declaration change later.
+4. Unproved: live Redis round trip until the desk deploys, phone sign in, vendor data, the purchase chain, buyer count, the store listing and declarations, public reachability of the Shopify legal pages.
+5. Not done by design: no submission, no marketing, no vendor signup, no price or scope change, verified switches stay unset.

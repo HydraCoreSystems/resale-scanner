@@ -1,7 +1,7 @@
 import {} from "vitest";
 /**
  * TEST DOUBLE. A tiny in process stand in for Upstash's REST endpoint, covering only the commands the store uses:
- * GET SET (with EX and NX) DEL MGET ZADD ZREM ZRANGE ZREVRANGE ZREVRANGEBYSCORE, plus EVAL for the one compare and set script
+ * GET SET (with EX and NX) DEL INCR EXPIRE MGET ZADD ZREM ZRANGE ZREVRANGE ZREVRANGEBYSCORE, plus EVAL for the one compare and set script
  * the store sends. EVAL is NOT run as Lua: this double re implements what that script is meant to do, so it checks the
  * store's logic and not the script text. It is not Redis and proves nothing about Upstash itself. See the build report.
  */
@@ -44,6 +44,8 @@ export function fakeUpstash() {
         const lim = Number(a[a.indexOf("LIMIT") + 2] ?? 1000);
         return [...(z.get(arg(0)) ?? new Map<string, number>()).entries()].filter((e) => e[1] < below).sort((x, y) => y[1] - x[1]).map((e) => e[0]).slice(0, lim);
       }
+      case "INCR": { const n = Number(kv.get(arg(0)) ?? 0) + 1; kv.set(arg(0), String(n)); return n; }
+      case "EXPIRE": return kv.has(arg(0)) ? 1 : 0;
       case "MGET": return a.map((k) => kv.get(k) ?? null);
       case "ZADD": { const s = z.get(arg(0)) ?? new Map(); s.set(arg(2), Number(arg(1))); z.set(arg(0), s); return 1; }
       case "ZREM": z.get(arg(0))?.delete(arg(1)); return 1;

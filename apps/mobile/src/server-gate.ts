@@ -22,9 +22,9 @@ export function ifScansOpen<T>(getState: () => Promise<ServerState>, request: (s
   return ifOpen(getState, (s) => s.scansOpen, request);
 }
 
-/** The sync of purchases an existing buyer already owns. Needs a ready server, not an open till. */
-export function ifRestoreOpen<T>(getState: () => Promise<ServerState>, request: (server: ServerState) => Promise<T>): Promise<Gated<T>> {
-  return ifOpen(getState, (s) => s.restoreOpen, request);
+/** The sync of purchases already owned. The server grants nothing while purchases are closed for that store, so the phone sends nothing either. */
+export function ifRestoreOpen<T>(getState: () => Promise<ServerState>, store: keyof ServerState["restoreOpen"], request: (server: ServerState) => Promise<T>): Promise<Gated<T>> {
+  return ifOpen(getState, (s) => s.restoreOpen[store], request);
 }
 
 /** Sign in, history, saved scans, export, deletion, sign out of every device and feedback. Needs a ready server. */

@@ -24,8 +24,11 @@ function sections(list: Section[]): string {
 
 export function stateNote(s: PageState): string {
   const scans = s.scansOpen ? "Scanning is open." : "Scanning is paused while the price data service is checked. Nothing is charged while it is paused.";
-  const buy = s.purchasesOpen ? "Purchases are open." : "Purchases are paused. Anyone who already bought keeps what they bought.";
-  return `<p class="note">${esc(scans)} ${esc(buy)}</p>`;
+  const buy = s.purchasesOpen ? "Purchases are open." : "Purchases are paused.";
+  const account = s.ready
+    ? "The account service is running, so sign in, settings, feedback, data export and account deletion can work when sign in is available."
+    : "The account service is being set up, so sign in, export and account deletion are not available right now.";
+  return `<p class="note">${esc(`${scans} ${buy} ${account}`)}</p>`;
 }
 
 export const privacyPage = (s: PageState) => shell("Privacy", `<h1>Privacy</h1>${stateNote(s)}${sections(PRIVACY)}<p>To delete your account, see <a href="/delete-account">Delete your account</a>.</p>`);
@@ -37,9 +40,9 @@ export const deletePage = (s: PageState) =>
     `<h1>Delete your account</h1>${stateNote(s)}
 <h2>In the app</h2>
 <p>Open 2ndGlance, go to Settings, and tap Delete my account. This removes your account and every saved scan from our server. It cannot be undone. It does not cancel a store subscription. Cancel that in Google Play or the App Store.</p>
-<p>Settings also has Export my data, which gives you everything we keep about your account before you delete it.</p>
+<p>Settings also has Export my data. Export gives your account summary and saved scans. It does not include feedback notes, sign in subject identifiers, transaction identifiers or the price lookup cache.</p>
 <h2>What stays</h2>
-<p>A purchase record with no personal details stays so the same purchase cannot be used twice. Feedback notes are kept up to 180 days.</p>
+<p>Feedback notes can stay for up to 180 days. A transaction record tied to an internal account identifier can stay so the same purchase cannot be used twice. A price lookup cache can stay for up to 3 days.</p>
 <h2>If you cannot use the app</h2>
 <p>${s.ready ? "Send a message below. Say that you want your account deleted and how to reach you. The 2ndGlance desk reads these. We cannot find an account from a message alone, because accounts are tied to a Google or Apple sign in and we keep no name or email, so you may be asked to finish the deletion in the app." : "The service is being set up, so this form is switched off right now. Account deletion in the app is also paused until the service is ready. Nothing is kept on your phone except your call settings."}</p>
 ${s.ready ? `<form id="f"><label>Your message<textarea name="text" rows="4" maxlength="2000" required>Please delete my 2ndGlance account.</textarea></label><label>Email or phone, only if you want a reply<input name="contact" maxlength="200"></label><button type="submit">Send</button><p id="r" role="status"></p></form>
