@@ -1,4 +1,4 @@
-import { FileStore, type Account, type CacheEntry, type ScanRecord, type Store } from "./store";
+import { FileStore, afterScanCursor, type Account, type CacheEntry, type ScanCursor, type ScanPage, type ScanRecord, type Store } from "./store";
 
 /** Variable names are the Upstash ones. The Vercel KV names are accepted too, since the Vercel marketplace sets those. */
 export interface DurableEnv {
@@ -154,26 +154,54 @@ export class DurableStore implements Store {
     if (s) cmds.push(["ZREM", `rs:scans:${s.accountId}`, id]);
     await this.r.pipeline(cmds);
   }
+  async scanPage(accountId: string, cursor: ScanCursor | undefined, limit: number): Promise<ScanPage> {
+    const key = `rs:scans:${accountId}`;
+    const want = Math.max(1, limit);
+    // Value cursor, never a rank. Entries at the cursor millisecond are read whole and filtered by id, entries
+    // before it come from a score range, and one extra entry proves whether more exist. Inserting or deleting
+    // other scans between pages therefore cannot duplicate or skip a row, and a deleted cursor scan still works
+    // because nothing looks it up. This is not a snapshot: a scan deleted before its page is read is simply gone.
+    const pairs = (raw: string[]): { id: string; ms: number }[] => {
+      const out: { id: string; ms: number }[] = [];
+      for (let i = 0; i + 1 < raw.length; i += 2) out.push({ id: String(raw[i]), ms: Number(raw[i + 1]) || 0 });
+      return out;
+    };
+    let entries: { id: string; ms: number }[];
+    if (!cursor) {
+      entries = pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, "+inf", "-inf", "WITHSCORES", "LIMIT", 0, want + 1]));
+    } else {
+      const same = pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, cursor.createdAtMs, cursor.createdAtMs, "WITHSCORES"])).filter((e) => afterScanCursor(e.ms, e.id, cursor));
+      const older = same.length > want ? [] : pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, `(${cursor.createdAtMs}`, "-inf", "WITHSCORES", "LIMIT", 0, want + 1 - same.length]));
+      entries = [...same, ...older];
+    }
+    entries.sort((a, b) => b.ms - a.ms || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    const hasMore = entries.length > want;
+    const page = entries.slice(0, want);
+    const last = page[page.length - 1];
+    if (!page.length) return { scans: [], nextCursor: null, missing: 0, hasMore: false };
+    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...page.map((e) => `rs:scan:${e.id}`)]);
+    const scans: ScanRecord[] = [];
+    let missing = 0;
+    raws.forEach((raw, i) => {
+      if (!raw) { missing++; return; }
+      try {
+        const s = JSON.parse(raw) as ScanRecord;
+        // Valid JSON is not a readable scan: null, a wrong shape, or a record for another account or id must be
+        // counted missing, never crashed on downstream or shown to this account.
+        if (!s || typeof s !== "object" || s.id !== page[i]?.id || s.accountId !== accountId || typeof s.createdAt !== "string" || !Number.isFinite(Date.parse(s.createdAt)) || !Array.isArray(s.candidates)) { missing++; return; }
+        scans.push(s);
+      } catch { missing++; }
+    });
+    return { scans, nextCursor: last ? { createdAtMs: last.ms, id: last.id } : null, missing, hasMore };
+  }
   async listScans(accountId: string, limit: number, before?: string) {
-    const ids = before
-      ? await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", `rs:scans:${accountId}`, `(${Date.parse(before) || 0}`, "-inf", "LIMIT", 0, limit])
-      : await this.r.cmd<string[]>(["ZREVRANGE", `rs:scans:${accountId}`, 0, Math.max(0, limit - 1)]);
-    if (!ids.length) return [];
-    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
-    return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
+    return (await this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit)).scans;
   }
   async listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
-    const key = `rs:scans:${accountId}`;
-    let start = 0;
-    if (afterId !== undefined) {
-      const rank = await this.r.cmd<number | null>(["ZREVRANK", key, afterId]);
-      if (rank === null || rank === undefined) return [];
-      start = Number(rank) + 1;
-    }
-    const ids = await this.r.cmd<string[]>(["ZREVRANGE", key, start, start + Math.max(1, limit) - 1]);
-    if (!ids.length) return [];
-    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
-    return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
+    if (afterId === undefined) return (await this.scanPage(accountId, undefined, limit)).scans;
+    const at = await this.getScan(afterId);
+    if (!at || at.accountId !== accountId) throw new Error("Scan cursor not found.");
+    return (await this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit)).scans;
   }
   getCache(key: string) {
     return this.getJson<CacheEntry>(`rs:cache:${key}`);

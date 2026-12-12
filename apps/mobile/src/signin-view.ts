@@ -8,8 +8,16 @@ export interface SignInView {
   footnote: string;
 }
 
-/** The how it works steps and the free scan pill appear only when the server says scanning is open. A paused app never sells the paused job. */
-export function signInView(server: ServerState): SignInView {
+/**
+ * The how it works steps and the free scan pill appear only when the server says scanning is open. A paused app never
+ * sells the paused job. The intro follows the account door too: it may say a person can sign in only when the same
+ * account check that shows the button says accountOpen. The screen runs two checks, so both states are passed in and
+ * a closed account wins over every other line, including a scans state read a moment earlier.
+ */
+export function signInView(server: ServerState, account: ServerState = server): SignInView {
+  if (!account.accountOpen) {
+    return { intro: PAUSED_COPY.signInIntroAccountClosed, steps: [], showFreePill: false, footnote: PAUSED_COPY.signInFootnoteAccountClosed };
+  }
   if (!server.scansOpen) {
     return { intro: PAUSED_COPY.signInIntroPaused, steps: [], showFreePill: false, footnote: PAUSED_COPY.signInFootnotePaused };
   }

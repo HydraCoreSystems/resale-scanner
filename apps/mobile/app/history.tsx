@@ -11,6 +11,7 @@ export default function History() {
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [missing, setMissing] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -19,7 +20,8 @@ export default function History() {
         .history()
         .then((r) => {
           setScans(r.scans);
-          setNext(r.nextBefore);
+          setNext(r.nextCursor);
+          setMissing(r.missingScans);
         })
         .catch((e: Error) => setError(e.message));
     }, []),
@@ -32,7 +34,8 @@ export default function History() {
       .history(next)
       .then((r) => {
         setScans((cur) => [...(cur ?? []), ...r.scans]);
-        setNext(r.nextBefore);
+        setNext(r.nextCursor);
+        setMissing((cur) => cur + r.missingScans);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setMore(false));
@@ -60,7 +63,12 @@ export default function History() {
         keyExtractor={(s) => s.id}
         contentContainerStyle={{ padding: layout.screenPad, paddingBottom: layout.sectionGap * 2 }}
         ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
-        ListHeaderComponent={error ? <ErrorCard message={error} style={{ marginBottom: space.md }} /> : undefined}
+        ListHeaderComponent={error || missing ? (
+          <View style={{ marginBottom: space.md, gap: space.md }}>
+            {error ? <ErrorCard message={error} /> : null}
+            {missing ? <Card><Text style={type.small}>{missing} saved scan {missing === 1 ? "record" : "records"} could not be read and {missing === 1 ? "is" : "are"} not shown here.</Text></Card> : null}
+          </View>
+        ) : undefined}
         ListEmptyComponent={
           scans ? (
             <Card style={{ padding: space.xxl, alignItems: "center" }}>

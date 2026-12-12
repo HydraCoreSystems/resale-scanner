@@ -29,6 +29,8 @@ export const PAUSED_COPY = {
   restorePaused: "Restore purchases is paused too. It stays off until the store connection is checked, and we cannot promise that an earlier account, scan balance or subscription carried over.",
   signInIntroPaused: "Scanning is paused right now, so there is no scan to run. You can sign in to manage your account and settings.",
   signInFootnotePaused: "No photo, barcode or typed words are sent while scanning is paused.",
+  signInIntroAccountClosed: "Sign in is not available right now, so no account can be opened and no scan can run. Nothing is charged.",
+  signInFootnoteAccountClosed: "No photo, barcode or typed words are sent while sign in is unavailable.",
   purchaseUnreachable: "The app could not reach the server. Purchases are paused and nothing is charged.",
   buyBlocked: "Purchases are paused right now, so nothing was charged. Try again later.",
   restoreBlocked: "Restore purchases is paused until the server is ready.",

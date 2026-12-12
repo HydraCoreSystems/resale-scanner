@@ -32,7 +32,7 @@ export default function SignIn() {
     void accountCheck.recheck().then(setAccount);
   }, []);
 
-  const view = signInView(server);
+  const view = signInView(server, account);
 
   useEffect(() => {
     if (provider === "apple") void AppleAuthentication.isAvailableAsync().then(setAppleOk);
@@ -171,9 +171,11 @@ export default function SignIn() {
         <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl }]} onPress={() => setPanel("legal")}>
           Privacy and terms
         </Text>
-        <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl, color: colors.accent }]} onPress={() => setPanel("feedback")}>
-          Trouble signing in? Tell us
-        </Text>
+        {account.accountOpen ? (
+          <Text style={[type.caption, { textAlign: "center", marginBottom: space.xxl, color: colors.accent }]} onPress={() => setPanel("feedback")}>
+            Trouble signing in? Tell us
+          </Text>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

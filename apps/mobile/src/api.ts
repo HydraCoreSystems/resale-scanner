@@ -171,8 +171,12 @@ export const api = {
     assertScanAllowed(state);
     return request<PriceResult>(`/v1/scans/${scanId}/price`, { body: { words, wholeItem } });
   },
-  history: (before?: string) =>
-    account(() => request<{ scans: ScanSummary[]; nextBefore: string | null }>(`/v1/scans?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`)),
+  history: async (cursor?: string) => {
+    const r = await account(() => request<{ scans: ScanSummary[]; nextCursor?: string | null; nextBefore: string | null; missingScans?: number }>(`/v1/scans?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`));
+    // A server without the value cursor would silently end history at page one. Refuse it plainly instead.
+    if (!(typeof r.nextCursor === "string" || r.nextCursor === null) || typeof r.missingScans !== "number") throw new ApiError("Your history needs a newer service than the one that answered. Nothing was changed. Try again later.", 502);
+    return { ...r, nextCursor: r.nextCursor, missingScans: r.missingScans };
+  },
   exportAll: () => account(() => request<unknown>("/v1/export")),
   deleteAccount: () => account(() => request<{ ok: true; message: string }>("/v1/me", { method: "DELETE", body: { confirm: true } })),
   signOutEverywhere: () => account(() => request<{ ok: true }>("/v1/auth/signout-all", { method: "POST", body: {} })),

@@ -54,6 +54,50 @@ export interface ScanRecord {
   fetchedAt?: string;
 }
 
+/**
+ * Where a scan page stopped, as values rather than a position: the created time in milliseconds and the scan id of
+ * the last index entry examined. Newest first means time descending, then id descending, which is the order Redis
+ * gives a sorted set in reverse. Because the cursor carries values, deleting the cursor scan, or inserting or
+ * deleting any other scan, cannot shift the next page into a duplicate or a skip the way a rank or offset can.
+ */
+export interface ScanCursor {
+  createdAtMs: number;
+  id: string;
+}
+
+/** One page of index entries. missing counts index entries whose scan record could not be read, so callers never claim completeness they did not get. */
+export interface ScanPage {
+  scans: ScanRecord[];
+  /** Cursor of the last index entry examined, or null when no entry was examined. */
+  nextCursor: ScanCursor | null;
+  missing: number;
+  /** True when at least one more index entry exists after the entries examined here. */
+  hasMore: boolean;
+}
+
+export function encodeScanCursor(c: ScanCursor): string {
+  return Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
+}
+
+/** Returns undefined for anything that is not a cursor this server wrote, so routes can answer 400 instead of guessing. */
+export function decodeScanCursor(raw: string): ScanCursor | undefined {
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
+    const o = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { createdAtMs?: unknown; id?: unknown };
+    if (!o || typeof o !== "object") return undefined;
+    if (typeof o.createdAtMs !== "number" || !Number.isSafeInteger(o.createdAtMs) || o.createdAtMs < 0) return undefined;
+    if (typeof o.id !== "string" || !o.id || o.id.length > 200) return undefined;
+    return { createdAtMs: o.createdAtMs, id: o.id };
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when an entry sorts strictly after the cursor in newest first order. No cursor means every entry. */
+export function afterScanCursor(createdAtMs: number, id: string, cursor?: ScanCursor): boolean {
+  return !cursor || createdAtMs < cursor.createdAtMs || (createdAtMs === cursor.createdAtMs && id < cursor.id);
+}
+
 export interface CacheEntry {
   rows: SoldRow[];
   fetchedAt: number;
@@ -80,8 +124,10 @@ export interface Store {
   putScan(s: ScanRecord): MaybePromise<void>;
   deleteScan(id: string): MaybePromise<void>;
   listScans(accountId: string, limit: number, before?: string): MaybePromise<ScanRecord[]>;
-  /** Newest first, ordered by created time then id, resuming strictly after the scan with id afterId. Ties on the same millisecond lose nothing. */
+  /** Newest first, ordered by created time then id, resuming strictly after the scan with id afterId. Ties on the same millisecond lose nothing. Throws when afterId names no readable scan, rather than pretending the list ended. */
   listScansAfter(accountId: string, afterId: string | undefined, limit: number): MaybePromise<ScanRecord[]>;
+  /** Up to limit index entries strictly after a value cursor, with unreadable records counted instead of silently dropped. */
+  scanPage(accountId: string, cursor: ScanCursor | undefined, limit: number): MaybePromise<ScanPage>;
   getCache(key: string): MaybePromise<CacheEntry | undefined>;
   putCache(key: string, e: CacheEntry): MaybePromise<void>;
   /** Counts one hit on a named counter that forgets itself after windowSeconds. Returns the count so far in the window. Holds no user data. */
@@ -183,18 +229,23 @@ export class FileStore implements Store {
     this.scans.delete(id);
     this.save();
   }
+  scanPage(accountId: string, cursor: ScanCursor | undefined, limit: number): ScanPage {
+    const all = [...this.scans.values()]
+      .filter((s) => s.accountId === accountId && afterScanCursor(Date.parse(s.createdAt) || 0, s.id, cursor))
+      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    const page = all.slice(0, Math.max(1, limit));
+    const last = page[page.length - 1];
+    return { scans: page, nextCursor: last ? { createdAtMs: Date.parse(last.createdAt) || 0, id: last.id } : null, missing: 0, hasMore: all.length > page.length };
+  }
   listScans(accountId: string, limit: number, before?: string) {
-    return [...this.scans.values()]
-      .filter((s) => s.accountId === accountId && (!before || s.createdAt < before))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, limit);
+    // A legacy before time is a cursor at the very end of that millisecond, so it stays strictly earlier.
+    return this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit).scans;
   }
   listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
-    const all = [...this.scans.values()]
-      .filter((s) => s.accountId === accountId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-    const at = afterId === undefined ? -1 : all.findIndex((s) => s.id === afterId);
-    return all.slice(at + 1, at + 1 + limit);
+    if (afterId === undefined) return this.scanPage(accountId, undefined, limit).scans;
+    const at = this.scans.get(afterId);
+    if (!at || at.accountId !== accountId) throw new Error("Scan cursor not found.");
+    return this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit).scans;
   }
   getCache(key: string) {
     return this.cache.get(key);
