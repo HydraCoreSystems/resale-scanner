@@ -3,21 +3,40 @@ import { useCallback, useState } from "react";
 import { Alert, FlatList, Pressable, Text, View } from "react-native";
 import { api, type ScanSummary } from "../src/api";
 import { callPill, colors, layout, radius, space, type, type Call } from "../src/theme";
-import { Button, Card, ErrorCard, Pill, SampleChip, StripeCard, money, niceDate } from "../src/ui";
+import { Button, Card, ErrorCard, Pill, StripeCard, money, niceDate } from "../src/ui";
 
 export default function History() {
   const router = useRouter();
   const [scans, setScans] = useState<ScanSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
+      setError(null);
       api
         .history()
-        .then((r) => setScans(r.scans))
+        .then((r) => {
+          setScans(r.scans);
+          setNext(r.nextBefore);
+        })
         .catch((e: Error) => setError(e.message));
     }, []),
   );
+
+  const loadMore = () => {
+    if (!next || more) return;
+    setMore(true);
+    api
+      .history(next)
+      .then((r) => {
+        setScans((cur) => [...(cur ?? []), ...r.scans]);
+        setNext(r.nextBefore);
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setMore(false));
+  };
 
   const confirmDelete = (s: ScanSummary) =>
     Alert.alert("Delete this scan?", s.name, [
@@ -26,7 +45,10 @@ export default function History() {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          void api.remove(s.id).then(() => setScans((cur) => (cur ?? []).filter((x) => x.id !== s.id)));
+          void api
+            .remove(s.id)
+            .then(() => setScans((cur) => (cur ?? []).filter((x) => x.id !== s.id)))
+            .catch((e: Error) => setError(`Could not delete that scan. ${e.message}`));
         },
       },
     ]);
@@ -74,15 +96,16 @@ export default function History() {
                   {pill ? <Pill label={pill.label} ground={pill.ground} textColor={pill.text} /> : null}
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm, marginTop: 6 }}>
-                  <SampleChip source={item.dataSource} />
                   <Text style={[type.small, { flex: 1 }]}>
                     {niceDate(item.createdAt)}
-                    {priced ? (
+                    {priced && item.median !== null ? (
                       <>
                         {" · median "}
                         <Text style={type.smallStrong}>{money(item.median)}</Text>
                         {` · ${item.count} sales`}
                       </>
+                    ) : priced ? (
+                      ` · ${item.count} ${item.count === 1 ? "sale" : "sales"}, too few for a price`
                     ) : (
                       " · not priced yet"
                     )}
@@ -98,6 +121,8 @@ export default function History() {
             </Pressable>
           );
         }}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.4}
         ListFooterComponent={
           scans && scans.length > 0 ? <Text style={[type.caption, { textAlign: "center", marginTop: space.sm }]}>Press and hold a scan to delete it.</Text> : undefined
         }

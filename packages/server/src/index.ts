@@ -5,18 +5,22 @@ import { AppleIdentityVerifier, DevIdentityVerifier, GoogleIdentityVerifier, Ses
 import { MockGooglePlayVerifier, createGooglePlayVerifier } from "./google-play";
 import { CompSniper } from "./providers/compsniper";
 import { MockBarcode, MockNaming, MockSold } from "./providers/mock";
+import { UnavailableNaming, UnavailableSold } from "./providers/unavailable";
 import { SerpApiLens } from "./providers/serpapi";
 import { UpcItemDb } from "./providers/upcitemdb";
 import { createStore } from "./durable-store";
+import { buildStatus } from "./health";
 import { createPurchaseVerifier, MockPurchaseVerifier } from "./subscriptions";
 
 const env = process.env;
 const log = (m: string) => console.log(`[server] ${m}`);
 
 // The free UPCitemdb tier needs no key, so barcode lookups are always real unless USE_MOCK_BARCODE=1.
-const naming = env.SERPAPI_KEY ? new SerpApiLens(env.SERPAPI_KEY) : new MockNaming();
-const barcode = env.USE_MOCK_BARCODE === "1" ? new MockBarcode() : new UpcItemDb(env.UPCITEMDB_USER_KEY);
-const sold = env.COMPSNIPER_KEY ? new CompSniper(env.COMPSNIPER_KEY) : new MockSold();
+// Sample data is for local development only. With APPLE_BUNDLE_ID set (production), a missing key means unavailable, never sample.
+const production = !!env.APPLE_BUNDLE_ID;
+const naming = env.SERPAPI_KEY ? new SerpApiLens(env.SERPAPI_KEY) : production ? new UnavailableNaming() : new MockNaming();
+const barcode = !production && env.USE_MOCK_BARCODE === "1" ? new MockBarcode() : new UpcItemDb(env.UPCITEMDB_USER_KEY);
+const sold = env.COMPSNIPER_KEY ? new CompSniper(env.COMPSNIPER_KEY) : production ? new UnavailableSold() : new MockSold();
 const identity = env.APPLE_BUNDLE_ID ? new AppleIdentityVerifier(env.APPLE_BUNDLE_ID) : new DevIdentityVerifier();
 // Real Apple verification once the store keys are set in the environment; before that, a verifier that
 // answers not configured and grants nothing. The mock verifier stays for local development only, when no
@@ -30,7 +34,7 @@ const googleIdentity = env.GOOGLE_WEB_CLIENT_ID
     ? new UnconfiguredGoogleVerifier()
     : new DevIdentityVerifier();
 const googlePlay = env.APPLE_BUNDLE_ID || env.GOOGLE_PLAY_PACKAGE_NAME ? createGooglePlayVerifier(env) : new MockGooglePlayVerifier();
-const { store } = createStore(env, log, { filePath: env.DATA_FILE });
+const { store, durable } = createStore(env, log, { filePath: env.DATA_FILE });
 
 const secret = env.SESSION_SECRET || randomBytes(32).toString("hex");
 if (!env.SESSION_SECRET) log("SESSION_SECRET not set: using a random one, sessions end when the server restarts.");
@@ -50,6 +54,7 @@ const app = createApp({
   identity,
   googleIdentity,
   googlePlay,
+  status: buildStatus(env, durable),
   sessions: new Sessions(secret),
   purchases,
 });

@@ -1,4 +1,4 @@
-import { VendorError, type NameMatch, type NamingProvider } from "./types";
+import { VENDOR_TIMEOUT_MS, VendorError, type NameMatch, type NamingProvider } from "./types";
 
 /**
  * Google Lens through SerpApi.
@@ -23,9 +23,9 @@ export class SerpApiLens implements NamingProvider {
     const form = new FormData();
     form.append("image", new Blob([image as BlobPart], { type: mime }), "scan");
     form.append("api_key", this.apiKey);
-    const up = await this.fetchImpl("https://serpapi.com/image", { method: "POST", body: form });
+    const up = await this.fetchImpl("https://serpapi.com/image", { method: "POST", body: form, signal: AbortSignal.timeout(VENDOR_TIMEOUT_MS) }).catch(timeoutError);
     if (!up.ok) throw new VendorError("serpapi", `image upload failed (${up.status})`, up.status);
-    const upJson = (await up.json()) as { image_id?: string; error?: string };
+    const upJson = ((await up.json().catch(() => ({}))) ?? {}) as { image_id?: string; error?: string };
     if (!upJson.image_id) throw new VendorError("serpapi", upJson.error ?? "no image_id returned");
 
     const params = new URLSearchParams({
@@ -34,15 +34,33 @@ export class SerpApiLens implements NamingProvider {
       image_id: upJson.image_id,
       api_key: this.apiKey,
     });
-    const res = await this.fetchImpl(`https://serpapi.com/search?${params}`);
+    const res = await this.fetchImpl(`https://serpapi.com/search?${params}`, { signal: AbortSignal.timeout(VENDOR_TIMEOUT_MS) }).catch(timeoutError);
     if (!res.ok) throw new VendorError("serpapi", `lens search failed (${res.status})`, res.status);
-    const json = (await res.json()) as {
-      visual_matches?: { title?: string; link?: string; source?: string; price?: { value?: string } }[];
-      error?: string;
-    };
-    if (json.error) throw new VendorError("serpapi", json.error);
-    return (json.visual_matches ?? [])
-      .filter((m) => m.title)
-      .map((m) => ({ title: m.title as string, link: m.link, source: m.source, price: m.price?.value }));
+    return parseLensMatches(await res.json().catch(() => null));
   }
+}
+
+function timeoutError(e: unknown): never {
+  throw new VendorError("serpapi", e instanceof Error && e.name === "TimeoutError" ? "timed out" : "unreachable", 504);
+}
+
+/** Pure parser so tests can feed it saved vendor shaped answers. Asking for visual matches that are not a list is a vendor fault. */
+export function parseLensMatches(json: unknown): NameMatch[] {
+  const o = json as { visual_matches?: unknown; error?: unknown } | null;
+  if (!o || typeof o !== "object") throw new VendorError("serpapi", "the answer was not readable", 502);
+  if (typeof o.error === "string") throw new VendorError("serpapi", o.error);
+  if (o.visual_matches === undefined) return [];
+  if (!Array.isArray(o.visual_matches)) throw new VendorError("serpapi", "visual matches were not a list", 502);
+  const out: NameMatch[] = [];
+  for (const m of o.visual_matches as Record<string, unknown>[]) {
+    if (!m || typeof m["title"] !== "string" || !m["title"].trim()) continue;
+    const price = m["price"] as { value?: unknown } | undefined;
+    out.push({
+      title: m["title"].trim(),
+      link: typeof m["link"] === "string" ? m["link"] : undefined,
+      source: typeof m["source"] === "string" ? m["source"] : undefined,
+      price: typeof price?.value === "string" ? price.value : undefined,
+    });
+  }
+  return out;
 }

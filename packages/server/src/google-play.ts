@@ -14,6 +14,8 @@ export interface GooglePlayVerifier {
 
 /** Google could not be reached, or refused our own credentials. The buyer can try again; nothing was granted. */
 export class PurchaseUnavailableError extends Error {}
+/** Google has the purchase but the buyer has not paid yet (a delayed method). Nothing is granted until it completes. */
+export class PurchasePendingError extends Error {}
 
 /** The Google Play values are not set. The route answers 503 and grants nothing. */
 export class GooglePlayNotConfiguredError extends PurchaseNotConfiguredError {
@@ -143,6 +145,7 @@ export class GooglePlayStoreVerifier implements GooglePlayVerifier {
 
     if (productId === PRODUCT_PACK) {
       const p = await this.getJson<ProductPurchaseV2>(`purchases/productsv2/tokens/${token}`);
+      if (p.purchaseStateContext?.purchaseState === "PENDING") throw new PurchasePendingError("payment is pending");
       if (p.purchaseStateContext?.purchaseState !== "PURCHASED") throw new PurchaseRejectedError("purchase is not completed");
       if (!p.productLineItem?.some((l) => l.productId === productId)) throw new PurchaseRejectedError("token is for a different product");
       if (!p.orderId) throw new PurchaseRejectedError("purchase has no order id");

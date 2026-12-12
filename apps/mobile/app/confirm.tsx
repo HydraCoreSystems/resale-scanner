@@ -2,9 +2,10 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, type DataSource } from "../src/api";
+import { api } from "../src/api";
+import { WORDS_MAX, wordsCount, wordsProblem } from "../src/words";
 import { colors, layout, radius, space, type } from "../src/theme";
-import { Button, Card, ErrorCard, SamplePill, SectionLabel, StripeCard, WordsField } from "../src/ui";
+import { Button, Card, ErrorCard, SectionLabel, StripeCard, WordsField } from "../src/ui";
 
 const BAR_CONTENT_HEIGHT = 56 + 24;
 
@@ -32,7 +33,6 @@ export default function Confirm() {
   const insets = useSafeAreaInsets();
   const { scanId, solid } = useLocalSearchParams<{ scanId: string; solid?: string }>();
   const [candidates, setCandidates] = useState<string[] | null>(null);
-  const [source, setSource] = useState<DataSource | undefined>(undefined);
   const [words, setWords] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +41,6 @@ export default function Confirm() {
       .scan(scanId)
       .then((s) => {
         setCandidates(s.candidates);
-        setSource(s.dataSource);
         setWords(s.candidates[0] ?? "");
       })
       .catch((e: Error) => setError(e.message));
@@ -62,7 +61,6 @@ export default function Confirm() {
           <Text style={type.cardLabel}>Step 1 of 2</Text>
           <Text style={[type.screenTitle, { marginTop: space.sm }]}>Name the item</Text>
         </View>
-        <SamplePill source={source} />
         <ErrorCard message={error} />
 
         {nothing ? (
@@ -99,8 +97,9 @@ export default function Confirm() {
         </View>
 
         <View>
-          <SectionLabel>Words used to find sold prices</SectionLabel>
-          <WordsField value={words} onChangeText={setWords} accessibilityLabel="Words used to find sold prices" />
+          <SectionLabel>Words used to look up prices</SectionLabel>
+          <WordsField value={words} onChangeText={setWords} maxLength={WORDS_MAX + 40} accessibilityLabel="Words used to look up prices" />
+          <Text style={[type.small, { marginTop: space.xs }]}>{wordsProblem(words) && words.trim().length > 0 ? wordsProblem(words) : wordsCount(words)}</Text>
           <Text style={[type.small, { marginTop: space.sm }]}>Include the model number if there is one. It keeps other products out of the numbers.</Text>
         </View>
       </ScrollView>
@@ -120,8 +119,8 @@ export default function Confirm() {
         }}
       >
         <Button
-          label="Show what it sold for"
-          disabled={words.trim().length < 3}
+          label="Check the price"
+          disabled={wordsProblem(words) !== null}
           onPress={() => router.replace({ pathname: "/answer", params: { scanId, words: words.trim() } })}
         />
       </View>

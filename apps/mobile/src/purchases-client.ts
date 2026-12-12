@@ -12,7 +12,7 @@ export interface StoreProduct {
 
 /** What the app needs from Apple's purchase system. Anything that talks to StoreKit sits behind this. */
 export interface PurchaseClient {
-  readonly kind: "mock" | "storekit";
+  readonly kind: string;
   products(): Promise<StoreProduct[]>;
   /** Returns the signed transaction the server verifies. */
   buy(productId: string): Promise<string>;
@@ -21,13 +21,13 @@ export interface PurchaseClient {
   /**
    * Tells the store the server has granted a signed transaction, so it can be closed out.
    * Call it after the server accepts the purchase. Until then the store keeps the transaction and offers it again,
-   * so a paid pack is never lost to a dropped connection. The mock client does nothing here.
+   * so a paid pack is never lost to a dropped connection. 
    */
   finish?(signedTransaction: string): Promise<void>;
   /**
    * Android only. After the server accepts a purchase the store returned on restore, closes it out: consumes a scan pack
    * that was never consumed, so it can be bought again, and acknowledges a subscription that was never acknowledged.
-   * Does nothing on iOS and on the mock.
+   * Does nothing on iOS.
    */
   finishRestored?(receipt: string): Promise<void>;
 }
@@ -44,29 +44,6 @@ const DETAIL: Record<ProductId, { title: string; detail: string }> = {
   [PRODUCT_PACK]: { title: "25 scan pack", detail: "25 more scans. One time purchase." },
 };
 const SUBSCRIPTIONS = new Set([PRODUCT_MONTHLY, PRODUCT_ANNUAL]);
-
-// ---------------------------------------------------------------------------------------------
-// Mock. Tests and local development only. Its prices are the spec's and are never shown by the real client.
-// ---------------------------------------------------------------------------------------------
-
-const MOCK_PRODUCTS: StoreProduct[] = [
-  { id: PRODUCT_MONTHLY, ...DETAIL[PRODUCT_MONTHLY], priceText: "$9.99 per month" },
-  { id: PRODUCT_ANNUAL, ...DETAIL[PRODUCT_ANNUAL], priceText: "$79.99 per year" },
-  { id: PRODUCT_PACK, ...DETAIL[PRODUCT_PACK], priceText: "$2.99" },
-];
-
-export class MockPurchaseClient implements PurchaseClient {
-  readonly kind = "mock" as const;
-  async products() {
-    return MOCK_PRODUCTS;
-  }
-  async buy(productId: string) {
-    return `mock:${productId}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-  async restore() {
-    return [];
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Real client on expo-iap (StoreKit 2 on iOS, Google Play Billing on Android).
@@ -307,11 +284,6 @@ export class ExpoIapPurchaseClient implements PurchaseClient {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Selection. The mock needs two things at once: the development flag and a development build.
-// ---------------------------------------------------------------------------------------------
-
-export function selectPurchaseClient(o: { mockFlag: string | undefined; isDevBuild: boolean; iap: IapApi; platform?: StorePlatform }): PurchaseClient {
-  if (o.mockFlag === "1" && o.isDevBuild) return new MockPurchaseClient();
+export function selectPurchaseClient(o: { iap: IapApi; platform?: StorePlatform }): PurchaseClient {
   return new ExpoIapPurchaseClient(o.iap, undefined, o.platform ?? "ios");
 }

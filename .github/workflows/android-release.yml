@@ -4,7 +4,7 @@ name: Android Release Asset
 # It never rebuilds. It downloads the run artifact, rechecks name, size and sha256 against the request file, then releases.
 on:
   push:
-    branches: [claude/android-build-1]
+    branches: [claude/android-build-1, claude/audit-fix-1, claude/audit-fix-2]
     paths: [".github/release-requests/*.env"]
   workflow_dispatch:
     inputs:
@@ -32,6 +32,10 @@ jobs:
         run: |
           set -eu
           req="${{ github.event.inputs.request }}"
+          if [ -z "$req" ]; then
+            changed=$(git diff --name-only HEAD~1 HEAD -- .github/release-requests | head -1)
+            [ -n "$changed" ] && req=$(basename "$changed")
+          fi
           [ -n "$req" ] || req="2ndglance-android-1.0.0.env"
           cat ".github/release-requests/$req"
           cat ".github/release-requests/$req" >> "$GITHUB_ENV"
@@ -67,7 +71,7 @@ jobs:
             exit 1
           fi
           cat > notes.md <<NOTES
-          2ndGlance Android 1.0.0, versionCode 1.
+          2ndGlance Android 1.0.0, versionCode $VERSION_CODE.
 
           Signed Android App Bundle for the Play Console upload, built by Android Build run $RUN_ID at commit $TARGET_SHA.
           Signed with the upload key, SHA-1 5A:51:9D:39:9C:E7:99:40:D0:50:07:E4:37:D5:04:1F:1D:88:3C:94.
@@ -79,7 +83,7 @@ jobs:
           sed -i 's/^          //' notes.md
           gh release create "$TAG" "dl/$AAB_NAME" \
             --target "$TARGET_SHA" \
-            --title "2ndGlance Android 1.0.0 (versionCode 1)" \
+            --title "2ndGlance Android 1.0.0 (versionCode $VERSION_CODE)" \
             --notes-file notes.md
 
       - name: Show the attached asset

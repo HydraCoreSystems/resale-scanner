@@ -51,9 +51,11 @@ function Gate() {
     <Stack screenOptions={{ header: (p) => <AppHeader {...p} />, contentStyle: { backgroundColor: colors.page } }}>
       <Stack.Screen name="index" options={{ title: "Scan", headerShown: false }} />
       <Stack.Screen name="confirm" options={{ title: "Is this it?" }} />
-      <Stack.Screen name="answer" options={{ title: "Sold prices" }} />
+      <Stack.Screen name="answer" options={{ title: "Price check" }} />
       <Stack.Screen name="history" options={{ title: "Scan history" }} />
       <Stack.Screen name="settings" options={{ title: "Settings" }} />
+      <Stack.Screen name="feedback" options={{ title: "Feedback" }} />
+      <Stack.Screen name="legal" options={{ title: "Privacy and terms" }} />
       <Stack.Screen name="paywall" options={{ title: "Get more scans", presentation: "modal" }} />
     </Stack>
   );

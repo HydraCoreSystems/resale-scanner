@@ -21,13 +21,17 @@ export interface Account {
   packBalance: number;
   /** Store transaction ids already applied (Apple transaction ids, Google Play order ids). */
   seenTransactions: string[];
+  /** Bumped on every save. Lets two requests at the same moment be told apart so neither overwrites the other. */
+  rev?: number;
+  /** Sessions issued before this time (ms since epoch) no longer work. Set by sign out everywhere and account deletion. */
+  sessionsValidAfter?: number;
 }
 
 export interface ScanRecord {
   id: string;
   accountId: string;
   createdAt: string;
-  kind: "photo" | "barcode";
+  kind: "photo" | "barcode" | "text";
   code?: string;
   candidates: string[];
   confirmedWords?: string;
@@ -40,6 +44,14 @@ export interface ScanRecord {
   priceCalls: number;
   /** Where the scan was charged from. Null once refunded. */
   spentFrom: "free" | "allowance" | "pack" | null;
+  /** Why the scan was refunded, when it was. Shown nowhere but kept for support. */
+  refundReason?: string;
+  /** Plain note about the numbers, for example that the look back was kept short. */
+  note?: string;
+  /** True when the vendor returned as many sales as it ever returns, so more may exist. */
+  possiblyMore?: boolean;
+  /** When the sold rows were fetched from the vendor. */
+  fetchedAt?: string;
 }
 
 export interface CacheEntry {
@@ -56,12 +68,26 @@ export interface Store {
   getAccountByApple(sub: string): MaybePromise<Account | undefined>;
   getAccountByGoogle(sub: string): MaybePromise<Account | undefined>;
   putAccount(a: Account): MaybePromise<void>;
+  /** Saves only if the stored revision still equals a.rev (or both are new). Returns false when another request got there first. */
+  putAccountIfRev(a: Account): MaybePromise<boolean>;
+  /** Removes the account, its sign in keys and every scan. Purchase ledger entries stay, with no personal data. */
+  deleteAccount(id: string): MaybePromise<void>;
+  /** Keeps one feedback note. No account is attached unless the shopper was signed in. */
+  putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }): MaybePromise<void>;
+  /** Records that a store transaction belongs to an account. Returns the owner, which is the caller only when it was free or already theirs. */
+  claimTransaction(transactionId: string, accountId: string): MaybePromise<string>;
   getScan(id: string): MaybePromise<ScanRecord | undefined>;
   putScan(s: ScanRecord): MaybePromise<void>;
   deleteScan(id: string): MaybePromise<void>;
-  listScans(accountId: string, limit: number): MaybePromise<ScanRecord[]>;
+  listScans(accountId: string, limit: number, before?: string): MaybePromise<ScanRecord[]>;
+  /** Newest first, ordered by created time then id, resuming strictly after the scan with id afterId. Ties on the same millisecond lose nothing. */
+  listScansAfter(accountId: string, afterId: string | undefined, limit: number): MaybePromise<ScanRecord[]>;
   getCache(key: string): MaybePromise<CacheEntry | undefined>;
   putCache(key: string, e: CacheEntry): MaybePromise<void>;
+  /** Counts one hit on a named counter that forgets itself after windowSeconds. Returns the count so far in the window. Holds no user data. */
+  hit(key: string, windowSeconds: number, nowMs: number): MaybePromise<number>;
+  /** A bounded round trip that proves the store answers reads and writes. Writes one named key that expires. Never throws. */
+  ping?(): Promise<boolean>;
 }
 
 interface Snapshot {
@@ -75,6 +101,8 @@ export class FileStore implements Store {
   private accounts = new Map<string, Account>();
   private scans = new Map<string, ScanRecord>();
   private cache = new Map<string, CacheEntry>();
+  private tx = new Map<string, string>();
+  feedback: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }[] = [];
 
   constructor(private path?: string) {
     if (path && existsSync(path)) {
@@ -97,17 +125,52 @@ export class FileStore implements Store {
   }
 
   getAccount(id: string) {
-    return this.accounts.get(id);
+    const a = this.accounts.get(id);
+    return a ? structuredClone(a) : undefined;
   }
   getAccountByApple(sub: string) {
-    return [...this.accounts.values()].find((a) => a.appleSub === sub);
+    const a = [...this.accounts.values()].find((x) => x.appleSub === sub);
+    return a ? structuredClone(a) : undefined;
   }
   getAccountByGoogle(sub: string) {
-    return [...this.accounts.values()].find((a) => a.googleSub === sub);
+    const a = [...this.accounts.values()].find((x) => x.googleSub === sub);
+    return a ? structuredClone(a) : undefined;
   }
   putAccount(a: Account) {
-    this.accounts.set(a.id, a);
+    this.accounts.set(a.id, structuredClone(a));
     this.save();
+  }
+  putAccountIfRev(a: Account) {
+    const cur = this.accounts.get(a.id);
+    if ((cur?.rev ?? 0) !== (a.rev ?? 0)) return false;
+    this.accounts.set(a.id, { ...a, rev: (a.rev ?? 0) + 1 });
+    a.rev = (a.rev ?? 0) + 1;
+    this.save();
+    return true;
+  }
+  deleteAccount(id: string) {
+    this.accounts.delete(id);
+    for (const [k, s] of this.scans) if (s.accountId === id) this.scans.delete(k);
+    this.save();
+  }
+  putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
+    this.feedback.push(f);
+  }
+  private counters = new Map<string, { n: number; until: number }>();
+  hit(key: string, windowSeconds: number, nowMs: number) {
+    const c = this.counters.get(key);
+    if (!c || c.until <= nowMs) {
+      this.counters.set(key, { n: 1, until: nowMs + windowSeconds * 1000 });
+      return 1;
+    }
+    c.n += 1;
+    return c.n;
+  }
+  claimTransaction(transactionId: string, accountId: string) {
+    const owner = this.tx.get(transactionId);
+    if (owner) return owner;
+    this.tx.set(transactionId, accountId);
+    return accountId;
   }
   getScan(id: string) {
     return this.scans.get(id);
@@ -120,11 +183,18 @@ export class FileStore implements Store {
     this.scans.delete(id);
     this.save();
   }
-  listScans(accountId: string, limit: number) {
+  listScans(accountId: string, limit: number, before?: string) {
     return [...this.scans.values()]
-      .filter((s) => s.accountId === accountId)
+      .filter((s) => s.accountId === accountId && (!before || s.createdAt < before))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
+  }
+  listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
+    const all = [...this.scans.values()]
+      .filter((s) => s.accountId === accountId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    const at = afterId === undefined ? -1 : all.findIndex((s) => s.id === afterId);
+    return all.slice(at + 1, at + 1 + limit);
   }
   getCache(key: string) {
     return this.cache.get(key);

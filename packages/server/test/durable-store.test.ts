@@ -1,45 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DurableStore, UpstashRest, createStore } from "../src/durable-store";
 import { FileStore, type Account, type ScanRecord } from "../src/store";
-
-/**
- * TEST DOUBLE. A tiny in process stand in for Upstash's REST endpoint, covering only the commands the store uses:
- * GET SET DEL MGET ZADD ZREM ZREVRANGE (and SET ... EX). It is not Redis and proves nothing about Upstash itself.
- */
-function fakeUpstash() {
-  const kv = new Map<string, string>();
-  const z = new Map<string, Map<string, number>>();
-  const log: string[][] = [];
-  const run = (c: (string | number)[]): unknown => {
-    const [op, ...a] = c.map(String);
-    if (op === undefined) throw new Error("fake redis: empty command");
-    // Every command the store sends carries its arguments; a missing one is a bug in the test, so fail loudly.
-    const arg = (i: number): string => {
-      const v = a[i];
-      if (v === undefined) throw new Error(`fake redis: ${op} is missing argument ${i}`);
-      return v;
-    };
-    log.push([op, ...a]);
-    switch (op) {
-      case "GET": return kv.get(arg(0)) ?? null;
-      case "SET": kv.set(arg(0), arg(1)); return "OK";
-      case "DEL": return kv.delete(arg(0)) ? 1 : 0;
-      case "MGET": return a.map((k) => kv.get(k) ?? null);
-      case "ZADD": { const s = z.get(arg(0)) ?? new Map(); s.set(arg(2), Number(arg(1))); z.set(arg(0), s); return 1; }
-      case "ZREM": z.get(arg(0))?.delete(arg(1)); return 1;
-      case "ZREVRANGE": return [...(z.get(arg(0)) ?? new Map<string, number>()).entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]).slice(Number(arg(1)), Number(arg(2)) + 1);
-      default: return { __err: `unknown command ${op}` };
-    }
-  };
-  const doFetch = (async (url: string, init: { headers: Record<string, string>; body: string }) => {
-    if (init.headers.authorization !== "Bearer tok") return new Response("no", { status: 401 });
-    const body = JSON.parse(init.body);
-    const wrap = (r: unknown) => (r && typeof r === "object" && "__err" in r ? { error: (r as { __err: string }).__err } : { result: r });
-    const out = String(url).endsWith("/pipeline") ? (body as (string | number)[][]).map((c) => wrap(run(c))) : wrap(run(body));
-    return new Response(JSON.stringify(out), { status: 200 });
-  }) as unknown as typeof fetch;
-  return { doFetch, log, kv };
-}
+import { fakeUpstash } from "./fake-upstash";
 
 const acct = (id: string, sub: string): Account => ({ id, appleSub: sub, createdAt: "2026-11-08T00:00:00Z", freeUsed: 1, subscription: null, monthUsed: 0, monthStart: null, packBalance: 3, seenTransactions: ["t1"] });
 const scan = (id: string, accountId: string, createdAt: string): ScanRecord => ({ id, accountId, createdAt, kind: "photo", candidates: ["a"], dataSource: "mock", priceCalls: 0, spentFrom: "free" });

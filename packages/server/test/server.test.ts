@@ -1,18 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { DevIdentityVerifier, Sessions } from "../src/auth";
 import { pickCandidates, cleanTitle } from "../src/naming";
 import { MockBarcode, MockNaming, MockSold } from "../src/providers/mock";
 import { VendorError, type NamingProvider } from "../src/providers/types";
+import { buildStatus, type ServerStatus } from "../src/health";
 import { FileStore } from "../src/store";
 import { MockPurchaseVerifier } from "../src/subscriptions";
 
-function setup(over: { naming?: NamingProvider } = {}) {
+function setup(over: { naming?: NamingProvider; status?: ServerStatus } = {}) {
+  const store = new FileStore();
+  const naming = over.naming ?? new MockNaming();
+  const barcode = new MockBarcode();
+  const sold = new MockSold();
   const app = createApp({
-    store: new FileStore(),
-    naming: over.naming ?? new MockNaming(),
-    barcode: new MockBarcode(),
-    sold: new MockSold(),
+    store, naming, barcode, sold,
+    status: over.status,
     identity: new DevIdentityVerifier(),
     sessions: new Sessions("test-secret-test-secret-test-secret"),
     purchases: new MockPurchaseVerifier(),
@@ -26,10 +29,11 @@ function setup(over: { naming?: NamingProvider } = {}) {
     return { status: res.status, json: (await res.json()) as any };
   };
   const login = async (name = "phil") => (await call("/v1/auth/apple", { body: { identityToken: `dev:${name}` } })).json.token as string;
-  return { call, login };
+  return { call, login, store, naming, barcode, sold };
 }
 
-const photo = { imageBase64: Buffer.alloc(2000, 7).toString("base64"), mime: "image/jpeg" };
+const jpegBytes = (n: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, 7)]);
+const photo = { imageBase64: jpegBytes(2000).toString("base64"), mime: "image/jpeg" };
 
 describe("naming", () => {
   it("cleans site suffixes and long titles", () => {
@@ -81,16 +85,16 @@ describe("api flow", () => {
 
     const saved = await call(`/v1/scans/${scan.json.scanId}`, { method: "PATCH", body: { tagPrice: 6, call: "buy" }, token });
     expect(saved.json.call).toBe("buy");
+    // sample data never reaches a customer's history
     const hist = await call("/v1/scans", { token });
-    expect(hist.json.scans).toHaveLength(1);
-    expect(hist.json.scans[0].tagPrice).toBe(6);
+    expect(hist.json.scans).toHaveLength(0);
   });
 
   it("thin data is reported as thin", async () => {
     const { call, login } = setup();
     const token = await login();
-    const scan = await call("/v1/scans/text", { body: { words: "thin rare widget" }, token });
-    const price = await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "thin rare widget" }, token });
+    const scan = await call("/v1/scans/text", { body: { words: "thin rare widget XW500" }, token });
+    const price = await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "thin rare widget XW500" }, token });
     expect(price.json.thin).toBe(true);
     expect(price.json.stats.count).toBeLessThan(5);
   });
@@ -155,15 +159,72 @@ describe("api flow", () => {
   it("rejects oversize photos", async () => {
     const { call, login } = setup();
     const token = await login();
-    const big = { imageBase64: Buffer.alloc(600 * 1024, 1).toString("base64"), mime: "image/jpeg" };
+    const big = { imageBase64: jpegBytes(600 * 1024).toString("base64"), mime: "image/jpeg" };
     expect((await call("/v1/scans/photo", { body: big, token })).status).toBe(413);
   });
 
   it("caps price tries per scan", async () => {
     const { call, login } = setup();
     const token = await login();
-    const scan = await call("/v1/scans/text", { body: { words: "pyrex bowl set" }, token });
-    for (let i = 0; i < 4; i++) expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex bowl set" }, token })).status).toBe(200);
-    expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex bowl set" }, token })).status).toBe(429);
+    const scan = await call("/v1/scans/text", { body: { words: "pyrex 443 bowl set" }, token });
+    for (let i = 0; i < 4; i++) expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(200);
+    expect((await call(`/v1/scans/${scan.json.scanId}/price`, { body: { words: "pyrex 443 bowl set" }, token })).status).toBe(429);
+  });
+});
+
+describe("hosted scan authorization", () => {
+  const hosted = () => buildStatus({ COMPSNIPER_KEY: "fixture", SOLD_DATA_VERIFIED: "1" }, true, { hosted: true, sessionSecret: true });
+  const routes = [
+    ["photo", photo],
+    ["barcode", { code: "012345678905" }],
+    ["text", { words: "Pyrex Butterprint" }],
+    ["price", { words: "Sony WH1000XM4 headphones" }],
+  ] as const;
+
+  it.each(routes)("blocks %s before any spend, provider call, or scan write", async (route, body) => {
+    const status = hosted();
+    const { call, login, store, naming, barcode, sold } = setup({ status });
+    const token = await login();
+    const initial = await call("/v1/scans/text", { body: { words: "Pyrex Butterprint" }, token });
+    expect(initial.status).toBe(200);
+    const { accountId, entitlement } = (await call("/v1/me", { token })).json;
+    const scans = structuredClone(store.listScans(accountId, 20));
+    const writes = [
+      vi.spyOn(store, "putAccountIfRev"), vi.spyOn(store, "putScan"),
+      vi.spyOn(naming, "matchImage"), vi.spyOn(barcode, "lookup"), vi.spyOn(sold, "fetchSold"),
+    ];
+    const path = route === "price" ? `${initial.json.scanId}/price` : route;
+    for (const state of [
+      { ready: false, sold: "live", soldVerified: true },
+      { ready: true, sold: "sample", soldVerified: true },
+      { ready: true, sold: "unavailable", soldVerified: true },
+      { ready: true, sold: "live", soldVerified: false },
+      { ready: "true", sold: "live", soldVerified: true },
+      { ready: true, sold: undefined, soldVerified: true },
+      { ready: true, sold: "live", soldVerified: "true" },
+    ]) {
+      Object.assign(status, { ready: state.ready });
+      Object.assign(status.providers, { sold: state.sold, soldVerified: state.soldVerified });
+      expect((await call(`/v1/scans/${path}`, { body, token })).status).toBe(503);
+    }
+    for (const write of writes) expect(write).not.toHaveBeenCalled();
+    expect(store.listScans(accountId, 20)).toEqual(scans);
+    Object.assign(status, hosted());
+    expect((await call("/v1/me", { token })).json.entitlement).toEqual(entitlement);
+    expect((await call(`/v1/scans/${path}`, { body, token })).status).toBe(200);
+  });
+
+  it("grants nothing from any receipt while hosted purchases are closed, because a restore cannot be told from a new purchase", async () => {
+    // A receipt for an old pack cannot be proved to be unspent: the durable store started empty on December 11, 2026, so granting it
+    // would hand back scans that may already have been used. Until the desk proves a restore path, the grant stays closed.
+    const status = hosted();
+    status.providers.soldVerified = false;
+    status.purchasesOpen = { apple: false, google: false };
+    const { call, login } = setup({ status });
+    const token = await login();
+    const receipt = await call("/v1/purchases", { body: { signedTransaction: "mock:scanner.pack25:hosted-restore" }, token });
+    expect(receipt.status).toBe(503);
+    const me = await call("/v1/me", { token, method: "GET" });
+    expect(me.json.entitlement.packBalance).toBe(0);
   });
 });

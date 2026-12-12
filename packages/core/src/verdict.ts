@@ -9,7 +9,7 @@ export function tieredFixedFee(orderTotal: number): number {
 /**
  * Starting defaults. The verdict thresholds (10 dollars, 40 percent, 5 sales) come from the spec.
  * feePercent 13.6 is eBay's final value fee for most categories, read from eBay's selling fees page
- * on 2026-11-06. Shipping is a flat placeholder estimate, not a sourced fact. All are settings the
+ * on 2026-11-06. Shipping and other costs are estimates the shopper sets, not sourced facts. All are settings the
  * shopper can change. See docs/OPEN_QUESTIONS.md.
  */
 export const DEFAULT_SETTINGS: VerdictSettings = {
@@ -18,6 +18,8 @@ export const DEFAULT_SETTINGS: VerdictSettings = {
   minProfit: 10,
   minReturnPercent: 40,
   minSales: 5,
+  buyerShipping: 0,
+  otherCosts: 0,
 };
 
 export function computeVerdict(
@@ -30,6 +32,9 @@ export function computeVerdict(
     feeAmount: null,
     fixedFee: null,
     shipping: null,
+    buyerShipping: null,
+    otherCosts: null,
+    feeBase: null,
     expectedKeep: null,
     expectedProfit: null,
     returnPercent: null,
@@ -40,13 +45,16 @@ export function computeVerdict(
     return {
       call: "not_enough_sales",
       ...empty,
-      explanation: `Only ${stats.count} recorded ${stats.count === 1 ? "sale" : "sales"} found. Not enough to call it.`,
+      explanation: `Only ${stats.count} ${stats.count === 1 ? "sale" : "sales"} came back from the data service. Not enough to call it.`,
     };
   }
 
-  const fixedFee = settings.fixedFee ?? tieredFixedFee(stats.median);
-  const feeAmount = round2((stats.median * settings.feePercent) / 100);
-  const keep = round2(stats.median - feeAmount - fixedFee - settings.shipping);
+  const buyerShipping = settings.buyerShipping ?? 0;
+  const otherCosts = settings.otherCosts ?? 0;
+  const feeBase = round2(stats.median + buyerShipping);
+  const fixedFee = settings.fixedFee ?? tieredFixedFee(feeBase);
+  const feeAmount = round2((feeBase * settings.feePercent) / 100);
+  const keep = round2(stats.median + buyerShipping - feeAmount - fixedFee - settings.shipping - otherCosts);
   const profit = round2(keep - tagPrice);
   const ret = tagPrice > 0 ? round2((profit / tagPrice) * 100) : null;
 
@@ -55,6 +63,9 @@ export function computeVerdict(
     feeAmount,
     fixedFee,
     shipping: settings.shipping,
+    buyerShipping,
+    otherCosts,
+    feeBase,
     expectedKeep: keep,
     tagPrice,
     expectedProfit: profit,
@@ -65,7 +76,7 @@ export function computeVerdict(
     return {
       call: "pass",
       ...base,
-      explanation: `You would keep about $${keep.toFixed(2)} after fees and shipping. The tag is $${tagPrice.toFixed(2)}.`,
+      explanation: `You would keep about $${keep.toFixed(2)} after the costs you set. The tag is $${tagPrice.toFixed(2)}.`,
     };
   }
 
@@ -74,7 +85,7 @@ export function computeVerdict(
     return {
       call: "buy",
       ...base,
-      explanation: `You would keep about $${keep.toFixed(2)} after fees and shipping, about $${profit.toFixed(2)} over the tag.`,
+      explanation: `You would keep about $${keep.toFixed(2)} after the costs you set, about $${profit.toFixed(2)} over the tag. This is an estimate from past sales, not a promise.`,
     };
   }
 

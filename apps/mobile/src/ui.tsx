@@ -14,7 +14,7 @@ export function niceDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export const NOT_AN_APPRAISAL = "Based on recorded eBay sales. An estimate of what you would keep, not an appraisal.";
+export const NOT_AN_APPRAISAL = "An estimate of what you would keep, not an appraisal or a promise. Sales come from a data service and may be incomplete.";
 
 type ButtonKind = "primary" | "quiet" | "dangerQuiet";
 
@@ -96,28 +96,6 @@ export function CheckMark({ size = 24 }: { size?: number }) {
           transform: [{ rotate: "45deg" }, { translateY: -size * 0.04 }],
         }}
       />
-    </View>
-  );
-}
-
-/** Standing disclosure when numbers or names come from built in sample data. Left aligned, self sized. */
-export function SamplePill({ source, style }: { source: DataSource | undefined; style?: StyleProp<ViewStyle> }) {
-  if (source !== "mock") return null;
-  return (
-    <View style={[styles.samplePill, style]} accessibilityLabel="Sample data. Not real sales.">
-      <View style={styles.sampleDot} />
-      <Text style={type.samplePillStrong}>Sample data</Text>
-      <Text style={type.samplePillSoft}>Not real sales</Text>
-    </View>
-  );
-}
-
-/** Small inline marking for history rows. */
-export function SampleChip({ source }: { source: DataSource | undefined }) {
-  if (source !== "mock") return null;
-  return (
-    <View style={styles.sampleChip} accessibilityLabel="Sample data">
-      <Text style={type.sampleChip}>Sample</Text>
     </View>
   );
 }
@@ -252,18 +230,6 @@ const styles = StyleSheet.create({
     borderColor: colors.lineSoft,
     ...shadow.card,
   },
-  samplePill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.sm,
-    backgroundColor: colors.bannerGround,
-    borderRadius: radius.pill,
-    paddingVertical: 6,
-    paddingHorizontal: space.md,
-  },
-  sampleDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.gold },
-  sampleChip: { backgroundColor: colors.bannerGround, borderRadius: radius.pill, paddingVertical: 2, paddingHorizontal: space.sm },
   errorCard: { backgroundColor: colors.errorGround, borderRadius: radius.button, padding: space.lg },
   ledgerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.lg, paddingVertical: 6 },
   choiceChip: {
