@@ -11,7 +11,7 @@ import { VendorError } from "./providers/types";
 import type { ServerStatus } from "./health";
 import { entitlement, refundScan, spendScan, type SpendFrom } from "./quota";
 import { PurchaseNotConfiguredError, packScans, type PurchaseVerifier, type VerifiedTransaction } from "./subscriptions";
-import type { Account, ScanRecord, Store } from "./store";
+import { decodeScanCursor, encodeScanCursor, type Account, type ScanCursor, type ScanRecord, type Store } from "./store";
 
 export interface Deps {
   store: Store;
@@ -281,29 +281,38 @@ export function createApp(deps: Deps) {
   app.get("/v1/export", async (c) => {
     const a = c.get("account");
     const all: ScanRecord[] = [];
-    let after: string | undefined;
+    let cursor: ScanCursor | undefined;
     let truncated = false;
-    // Pages by scan id, so scans made in the same millisecond are never dropped at a page edge.
+    let missing = 0;
+    // Pages by a value cursor of created time and scan id, so scans made in the same millisecond are never dropped
+    // at a page edge, a deleted cursor scan cannot end the export, and scans added or removed while it runs cannot
+    // shift a page into a duplicate or a skip. Sample data is left out exactly as in history. An index entry whose
+    // record cannot be read is counted and said plainly, never treated as the end of the list. Not a snapshot: a
+    // scan deleted before its page is read is gone, and a newer scan made during the export is not included.
     for (;;) {
-      const page = await deps.store.listScansAfter(a.id, after, 100);
-      if (!page.length) break;
-      for (const s of page) {
-        if (all.length >= EXPORT_CAP) {
-          truncated = true;
-          break;
-        }
+      const page = await deps.store.scanPage(a.id, cursor, 100);
+      missing += page.missing;
+      for (const s of page.scans) {
+        if (s.dataSource === "mock") continue;
+        if (all.length >= EXPORT_CAP) { truncated = true; break; }
         all.push(s);
       }
-      if (truncated || page.length < 100) break;
-      after = page[page.length - 1]?.id;
+      if (truncated || !page.hasMore || !page.nextCursor) break;
+      cursor = page.nextCursor;
     }
+    // Paging stops at the cap, so missing is only a floor then, and unreadable records mean the cap holds the
+    // newest readable scans, never simply the newest scans.
+    const capNote = truncated ? `This export holds your newest ${EXPORT_CAP} readable scans. Older scans were left out.` : "";
+    const missingNote = missing ? `${truncated ? "At least " : ""}${missing} saved scan ${missing === 1 ? "record" : "records"} could not be read and ${missing === 1 ? "is" : "are"} not in this export.` : "";
     return c.json({
       exportedAt: now().toISOString(),
       account: { id: a.id, createdAt: a.createdAt, entitlement: entitlement(a, now()), purchasesApplied: a.seenTransactions.length },
       scanLimit: EXPORT_CAP,
       scansIncluded: all.length,
+      missingScans: missing,
+      missingScansComplete: !truncated,
       truncated,
-      note: truncated ? `This export holds your newest ${EXPORT_CAP} scans. Older scans were left out.` : "This export holds every saved scan.",
+      note: [capNote, missingNote].filter(Boolean).join(" ") || "This export holds every saved scan.",
       scans: all.map((s) => ({ ...summary(s), candidates: s.candidates, stats: s.stats ?? null, listings: s.listings ?? [], lookbackDays: s.lookbackDays ?? null })),
     });
   });
@@ -524,6 +533,8 @@ export function createApp(deps: Deps) {
       acct = (await deps.store.getAccount(account.id)) ?? account;
     }
 
+    // The previous verdict belongs to the previous set of comps.
+    delete scan.call;
     scan.confirmedWords = words;
     scan.stats = stats;
     scan.listings = cleaned;
@@ -569,12 +580,37 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/v1/scans", async (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
-    const before = c.req.query("before") || undefined;
-    // Sample data never reaches a customer's history, in any build.
-    const rows = (await deps.store.listScans(c.get("account").id, limit, before)).filter((s) => s.dataSource !== "mock");
-    const nextBefore = rows.length === limit ? (rows[rows.length - 1]?.createdAt ?? null) : null;
-    return c.json({ scans: rows.map(summary), nextBefore });
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(c.req.query("limit") ?? 50) || 50)));
+    const raw = c.req.query("cursor");
+    const before = c.req.query("before");
+    const marker = raw ?? before;
+    const accountId = c.get("account").id;
+    let cursor: ScanCursor | undefined;
+    if (marker !== undefined) {
+      const value = marker.split(".")[0]!;
+      if (deps.sessions.historyMarker(accountId, value) === marker) cursor = decodeScanCursor(value);
+      // Older apps return nextBefore unchanged. Accept legacy ISO times only in before.
+      else if (raw === undefined && z.string().datetime({ offset: true }).safeParse(marker).success && Number.isFinite(Date.parse(marker))) {
+        cursor = { createdAtMs: Date.parse(marker), id: "" };
+      }
+      if (!cursor || (raw !== undefined && before !== undefined)) return err(c, 400, "Invalid history page marker. Start from the top of your history.");
+    }
+    // Sample data never reaches a customer's history, in any build, and neither sample rows nor unreadable records
+    // may shorten a page or end the list early: keep reading until the page is full or the index really ends.
+    const rows: ScanRecord[] = [];
+    let hasMore = false;
+    let missingScans = 0;
+    for (;;) {
+      const page = await deps.store.scanPage(c.get("account").id, cursor, limit - rows.length);
+      missingScans += page.missing;
+      rows.push(...page.scans.filter((s) => s.dataSource !== "mock"));
+      hasMore = page.hasMore;
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+      if (rows.length >= limit || !hasMore) break;
+    }
+    const nextCursor = hasMore && cursor ? deps.sessions.historyMarker(accountId, encodeScanCursor(cursor)) : null;
+    return c.json({ scans: rows.map(summary), nextCursor, nextBefore: nextCursor, missingScans });
   });
 
   app.get("/v1/scans/:id", async (c) => {

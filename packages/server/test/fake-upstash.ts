@@ -40,9 +40,17 @@ export function fakeUpstash() {
       }
       case "ZRANGE": return [...(z.get(arg(0)) ?? new Map<string, number>()).entries()].sort((x, y) => x[1] - y[1]).map((e) => e[0]);
       case "ZREVRANGEBYSCORE": {
-        const below = Number(arg(1).replace("(", ""));
-        const lim = Number(a[a.indexOf("LIMIT") + 2] ?? 1000);
-        return [...(z.get(arg(0)) ?? new Map<string, number>()).entries()].filter((e) => e[1] < below).sort((x, y) => y[1] - x[1]).map((e) => e[0]).slice(0, lim);
+        // Redis order in reverse: score descending, then member descending for equal scores. A leading bracket is
+        // exclusive, WITHSCORES interleaves member and score, LIMIT takes offset then count.
+        const bound = (v: string) => ({ n: v.includes("inf") ? (v.startsWith("-") ? -Infinity : Infinity) : Number(v.replace("(", "")), open: v.startsWith("(") });
+        const max = bound(arg(1));
+        const min = bound(arg(2));
+        let rows = [...(z.get(arg(0)) ?? new Map<string, number>()).entries()]
+          .filter((e) => (max.open ? e[1] < max.n : e[1] <= max.n) && (min.open ? e[1] > min.n : e[1] >= min.n))
+          .sort((x, y) => y[1] - x[1] || Buffer.compare(Buffer.from(y[0]), Buffer.from(x[0])));
+        const at = a.indexOf("LIMIT");
+        if (at >= 0) rows = rows.slice(Number(a[at + 1] ?? 0), Number(a[at + 1] ?? 0) + Number(a[at + 2] ?? 1000));
+        return a.includes("WITHSCORES") ? rows.flatMap((e) => [e[0], String(e[1])]) : rows.map((e) => e[0]);
       }
       case "INCR": { const n = Number(kv.get(arg(0)) ?? 0) + 1; kv.set(arg(0), String(n)); return n; }
       case "EXPIRE": return kv.has(arg(0)) ? 1 : 0;

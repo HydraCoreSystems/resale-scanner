@@ -28,13 +28,14 @@ export interface ServerState {
    * together with storeAnswered exactly true, which means its store really answered a write and a read just now. It does not need sold data or purchases to be verified.
    */
   accountOpen: boolean;
+  signInConfigured?: { apple: boolean; google: boolean };
 }
 
 export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: { apple: false, google: false }, dataUnavailable: false, known: false, answered: false, scansOpen: false, restoreOpen: { apple: false, google: false }, accountOpen: false };
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ...UNKNOWN_STATE, answered: true };
-  const b = body as { ready?: unknown; storeAnswered?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown }; purchases?: { apple?: unknown; google?: unknown } };
+  const b = body as { signIn?: { apple?: unknown; google?: unknown }; ready?: unknown; storeAnswered?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown }; purchases?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
   // ready counts only with storeAnswered exactly true: the server just wrote and read its store. An older server that
   // reports ready from variable presence alone, or a malformed answer, is not ready here, so every door stays closed.
@@ -59,6 +60,7 @@ export function interpretHealth(body: unknown): ServerState {
       google: known && ready && b.purchases?.google === "configured" && open?.google === true,
     },
     accountOpen: known && ready,
+    signInConfigured: { apple: b.signIn?.apple === "configured", google: b.signIn?.google === "configured" },
   };
 }
 

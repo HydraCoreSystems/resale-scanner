@@ -218,6 +218,6 @@ describe("export pages by scan id and says when it cuts", () => {
     expect(r.scans).toHaveLength(5000);
     expect(r.scansIncluded).toBe(5000);
     expect(r.truncated).toBe(true);
-    expect(r.note).toMatch(/newest 5000 scans/);
+    expect(r.note).toMatch(/newest 5000 readable scans/);
   });
 });

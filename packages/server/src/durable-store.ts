@@ -1,4 +1,4 @@
-import { FileStore, type Account, type CacheEntry, type ScanRecord, type Store } from "./store";
+import { FileStore, completeScans, readableScan, afterScanCursor, type Account, type CacheEntry, type ScanCursor, type ScanPage, type ScanRecord, type Store } from "./store";
 
 /** Variable names are the Upstash ones. The Vercel KV names are accepted too, since the Vercel marketplace sets those. */
 export interface DurableEnv {
@@ -112,7 +112,18 @@ export class DurableStore implements Store {
     const cmds: Command[] = [["DEL", `rs:acct:${id}`], ["DEL", `rs:scans:${id}`]];
     if (a?.appleSub) cmds.push(["DEL", `rs:apple:${a.appleSub}`]);
     if (a?.googleSub) cmds.push(["DEL", `rs:google:${a.googleSub}`]);
-    for (const i of ids) cmds.push(["DEL", `rs:scan:${i}`]);
+    // A corrupt index must never authorize deleting another account's record.
+    for (let start = 0; start < ids.length; start += 100) {
+      const keys = ids.slice(start, start + 100).map(i => `rs:scan:${i}`);
+      const records = await this.r.cmd<(string | null)[]>(["MGET", ...keys]);
+      if (records.length !== keys.length) throw new Error("Incomplete scan lookup");
+      records.forEach((raw, i) => {
+        if (raw === null) return;
+        const record = JSON.parse(raw);
+        if (record?.accountId !== id || record.id !== ids[start + i]) throw new Error("Scan ownership mismatch");
+        cmds.push(["DEL", keys[i]!]);
+      });
+    }
     await this.r.pipeline(cmds);
   }
   async putFeedback(f: { id: string; at: string; text: string; contact?: string; context?: string; accountId?: string }) {
@@ -139,8 +150,9 @@ export class DurableStore implements Store {
     const owner = await this.r.cmd<string | null>(["GET", `rs:tx:${transactionId}`]);
     return owner ?? accountId;
   }
-  getScan(id: string) {
-    return this.getJson<ScanRecord>(`rs:scan:${id}`);
+  async getScan(id: string) {
+    const scan = await this.getJson<unknown>(`rs:scan:${id}`);
+    return readableScan(scan, id) ? scan : undefined;
   }
   async putScan(s: ScanRecord) {
     await this.r.pipeline([
@@ -154,26 +166,63 @@ export class DurableStore implements Store {
     if (s) cmds.push(["ZREM", `rs:scans:${s.accountId}`, id]);
     await this.r.pipeline(cmds);
   }
+  async scanPage(accountId: string, cursor: ScanCursor | undefined, limit: number): Promise<ScanPage> {
+    const key = `rs:scans:${accountId}`;
+    const want = Math.max(1, limit);
+    // Value cursor, never a rank. Entries at the cursor millisecond are read whole and filtered by id, entries
+    // before it come from a score range, and one extra entry proves whether more exist. Inserting or deleting
+    // other scans between pages therefore cannot duplicate or skip a row, and a deleted cursor scan still works
+    // because nothing looks it up. This is not a snapshot: a scan deleted before its page is read is simply gone.
+    const pairs = (raw: string[]): { id: string; ms: number }[] => {
+      const out: { id: string; ms: number }[] = [];
+      if (!Array.isArray(raw) || raw.length % 2) throw new Error("Incomplete scan index");
+      for (let i = 0; i < raw.length; i += 2) {
+        const id = raw[i];
+        const score = raw[i + 1];
+        const ms = Number(score);
+        if (typeof id !== "string" || !id || id.length > 200 || score == null || score === "" || !Number.isSafeInteger(ms) || ms < 0)
+          throw new Error("Invalid scan index");
+        out.push({ id, ms });
+      }
+      return out;
+    };
+    let entries: { id: string; ms: number }[];
+    if (!cursor) {
+      entries = pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, "+inf", "-inf", "WITHSCORES", "LIMIT", 0, want + 1]));
+    } else {
+      const same = pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, cursor.createdAtMs, cursor.createdAtMs, "WITHSCORES"])).filter((e) => afterScanCursor(e.ms, e.id, cursor));
+      const older = same.length > want ? [] : pairs(await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", key, `(${cursor.createdAtMs}`, "-inf", "WITHSCORES", "LIMIT", 0, want + 1 - same.length]));
+      entries = [...same, ...older];
+    }
+    const hasMore = entries.length > want;
+    const page = entries.slice(0, want);
+    const last = page[page.length - 1];
+    if (!page.length) return { scans: [], nextCursor: null, missing: 0, hasMore: false };
+    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...page.map((e) => `rs:scan:${e.id}`)]);
+    const scans: ScanRecord[] = [];
+    let missing = 0;
+    if (raws.length !== page.length) throw new Error("Incomplete scan lookup");
+    raws.forEach((raw, i) => {
+      if (!raw) { missing++; return; }
+      try {
+        const s = JSON.parse(raw) as ScanRecord;
+        // Valid JSON is not a readable scan: null, a wrong shape, or a record for another account or id must be
+        // counted missing, never crashed on downstream or shown to this account.
+        const entry = page[i]!;
+        if (!readableScan(s, entry.id) || s.accountId !== accountId || Date.parse(s.createdAt) !== entry.ms) { missing++; return; }
+        scans.push(s);
+      } catch { missing++; }
+    });
+    return { scans, nextCursor: last ? { createdAtMs: last.ms, id: last.id } : null, missing, hasMore };
+  }
   async listScans(accountId: string, limit: number, before?: string) {
-    const ids = before
-      ? await this.r.cmd<string[]>(["ZREVRANGEBYSCORE", `rs:scans:${accountId}`, `(${Date.parse(before) || 0}`, "-inf", "LIMIT", 0, limit])
-      : await this.r.cmd<string[]>(["ZREVRANGE", `rs:scans:${accountId}`, 0, Math.max(0, limit - 1)]);
-    if (!ids.length) return [];
-    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
-    return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
+    return completeScans(await this.scanPage(accountId, before ? { createdAtMs: Date.parse(before) || 0, id: "" } : undefined, limit));
   }
   async listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
-    const key = `rs:scans:${accountId}`;
-    let start = 0;
-    if (afterId !== undefined) {
-      const rank = await this.r.cmd<number | null>(["ZREVRANK", key, afterId]);
-      if (rank === null || rank === undefined) return [];
-      start = Number(rank) + 1;
-    }
-    const ids = await this.r.cmd<string[]>(["ZREVRANGE", key, start, start + Math.max(1, limit) - 1]);
-    if (!ids.length) return [];
-    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
-    return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
+    if (afterId === undefined) return completeScans(await this.scanPage(accountId, undefined, limit));
+    const at = await this.getScan(afterId);
+    if (!at || at.accountId !== accountId) throw new Error("Scan cursor not found.");
+    return completeScans(await this.scanPage(accountId, { createdAtMs: Date.parse(at.createdAt) || 0, id: at.id }, limit));
   }
   getCache(key: string) {
     return this.getJson<CacheEntry>(`rs:cache:${key}`);

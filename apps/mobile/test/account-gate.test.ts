@@ -87,9 +87,10 @@ describe("every account call rechecks and sends nothing to an old server", () =>
     expect(JSON.parse(options.body)).toEqual({ confirm: true });
   });
   it("a ready server gets the export request", async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json(readyUnverified)).mockResolvedValueOnce(Response.json({ scans: [] }));
+    const result = { scans: [], scansIncluded: 0, missingScans: 0, missingScansComplete: true, truncated: false, note: "Empty" };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(readyUnverified)).mockResolvedValueOnce(Response.json(result));
     vi.stubGlobal("fetch", fetch);
-    await expect(api.exportAll()).resolves.toEqual({ scans: [] });
+    await expect(api.exportAll()).resolves.toEqual(result);
     expect(fetch.mock.calls[1][0]).toMatch(/\/v1\/export$/);
   });
   it("a ready server gets the sign in request", async () => {
@@ -119,5 +120,17 @@ describe("Settings account buttons", () => {
     const text = readFileSync(join(__dirname, "..", "src", "SignIn.tsx"), "utf8");
     expect(text).toContain("account.accountOpen && provider ===");
     expect(text).toMatch(/if \(!door\.accountOpen\) throw/);
+  });
+});
+
+describe("history and export compatibility", () => {
+  it.each([
+    ["legacy history", () => api.history(), { scans: [], nextBefore: "old" }],
+    ["stalled cursor", () => api.history("same"), { scans: [], missingScans: 0, nextCursor: "same" }],
+    ["legacy export", () => api.exportAll(), { scans: [], truncated: false }],
+    ["incomplete export", () => api.exportAll(), { scans: [], scansIncluded: 1, missingScans: 0, missingScansComplete: true, truncated: false, note: "All" }],
+  ] as const)("rejects %s", async (_, call, result) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(readyUnverified)).mockResolvedValueOnce(Response.json(result)));
+    await expect(call()).rejects.toThrow(/newer service|confirm the export/);
   });
 });

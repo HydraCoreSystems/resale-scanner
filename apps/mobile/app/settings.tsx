@@ -61,7 +61,13 @@ export default function Settings() {
     setAccountError(null);
     try {
       const all = await api.exportAll();
-      await Share.share({ message: JSON.stringify(all, null, 2), title: "2ndGlance export" });
+      const share = () => Share.share({ message: JSON.stringify(all, null, 2), title: "2ndGlance export" });
+      if (all.truncated || all.missingScans) {
+        Alert.alert("Partial export", all.note, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Share partial export", onPress: () => void share().catch(() => setAccountError("Could not share the export.")) },
+        ]);
+      } else await share();
     } catch (e) {
       setAccountError(e instanceof Error ? e.message : "Could not export. Try again.");
     }
@@ -80,7 +86,7 @@ export default function Settings() {
             void api
               .deleteAccount()
               .then(() => signOut())
-              .catch((e: Error) => setAccountError(`${e.message} Nothing was deleted.`));
+              .catch((e: Error) => setAccountError(`${e.message} Check your account before trying again.`));
           },
         },
       ],

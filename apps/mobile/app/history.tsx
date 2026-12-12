@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, FlatList, Pressable, Text, View } from "react-native";
 import { api, type ScanSummary } from "../src/api";
 import { callPill, colors, layout, radius, space, type, type Call } from "../src/theme";
@@ -11,31 +11,53 @@ export default function History() {
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [missing, setMissing] = useState(0);
 
+  const generation = useRef(0);
+  const loading = useRef(false);
   useFocusEffect(
     useCallback(() => {
+      const id = ++generation.current;
+      loading.current = true;
+      setScans(null);
+      setNext(null);
+      setMissing(0);
+      setMore(false);
       setError(null);
       api
         .history()
         .then((r) => {
+          if (id !== generation.current) return;
           setScans(r.scans);
-          setNext(r.nextBefore);
+          setNext(r.nextCursor);
+          setMissing(r.missingScans);
         })
-        .catch((e: Error) => setError(e.message));
+        .catch((e: Error) => { if (id === generation.current) setError(e.message); })
+        .finally(() => { if (id === generation.current) loading.current = false; });
+      return () => { generation.current++; };
     }, []),
   );
 
   const loadMore = () => {
-    if (!next || more) return;
+    if (!next || loading.current) return;
+    const id = generation.current;
+    loading.current = true;
+    setError(null);
     setMore(true);
     api
       .history(next)
       .then((r) => {
+        if (id !== generation.current) return;
         setScans((cur) => [...(cur ?? []), ...r.scans]);
-        setNext(r.nextBefore);
+        setNext(r.nextCursor);
+        setMissing((cur) => cur + r.missingScans);
       })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setMore(false));
+      .catch((e: Error) => { if (id === generation.current) setError(e.message); })
+      .finally(() => {
+        if (id !== generation.current) return;
+        loading.current = false;
+        setMore(false);
+      });
   };
 
   const confirmDelete = (s: ScanSummary) =>
@@ -60,17 +82,22 @@ export default function History() {
         keyExtractor={(s) => s.id}
         contentContainerStyle={{ padding: layout.screenPad, paddingBottom: layout.sectionGap * 2 }}
         ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
-        ListHeaderComponent={error ? <ErrorCard message={error} style={{ marginBottom: space.md }} /> : undefined}
+        ListHeaderComponent={error || missing ? (
+          <View style={{ marginBottom: space.md, gap: space.md }}>
+            {error ? <ErrorCard message={error} /> : null}
+            {missing ? <Card><Text style={type.small}>{missing} saved scan {missing === 1 ? "record" : "records"} could not be read and {missing === 1 ? "is" : "are"} not shown here.</Text></Card> : null}
+          </View>
+        ) : undefined}
         ListEmptyComponent={
-          scans ? (
+          scans && !missing && !error && !next ? (
             <Card style={{ padding: space.xxl, alignItems: "center" }}>
               <View style={{ width: 56, height: 56, borderRadius: radius.pill, backgroundColor: colors.accentTint, alignItems: "center", justifyContent: "center" }}>
                 <Text style={type.emptyBadge}>No scans</Text>
               </View>
               <Text style={[type.body, { textAlign: "center", marginTop: space.lg }]}>
-                No scans yet. Your scans show up here so you can find them again at the register.
+                No saved scans yet.
               </Text>
-              <Button label="Scan an item" onPress={() => router.replace("/")} style={{ marginTop: space.xl, alignSelf: "stretch" }} />
+
             </Card>
           ) : undefined
         }
@@ -124,7 +151,7 @@ export default function History() {
         onEndReached={loadMore}
         onEndReachedThreshold={0.4}
         ListFooterComponent={
-          scans && scans.length > 0 ? <Text style={[type.caption, { textAlign: "center", marginTop: space.sm }]}>Press and hold a scan to delete it.</Text> : undefined
+          next ? <Button label={more ? "Loading" : "Load more"} disabled={more} onPress={loadMore} /> : scans && scans.length > 0 ? <Text style={[type.caption, { textAlign: "center", marginTop: space.sm }]}>Press and hold a scan to delete it.</Text> : undefined
         }
       />
     </View>

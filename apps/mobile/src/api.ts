@@ -117,7 +117,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
     });
   } catch (e) {
     if (e instanceof Error && e.name === "TimeoutError") {
-      throw new ApiError("The scan service is taking too long. You were not charged for a scan that did not finish. Try again.", 0);
+      throw new ApiError("The scan service is taking too long. Check your history and account before trying again.", 0);
     }
     throw new ApiError("No signal to the scan service. Check your connection and try again.", 0);
   }
@@ -171,9 +171,24 @@ export const api = {
     assertScanAllowed(state);
     return request<PriceResult>(`/v1/scans/${scanId}/price`, { body: { words, wholeItem } });
   },
-  history: (before?: string) =>
-    account(() => request<{ scans: ScanSummary[]; nextBefore: string | null }>(`/v1/scans?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`)),
-  exportAll: () => account(() => request<unknown>("/v1/export")),
+  history: async (cursor?: string) => {
+    const r = await account(() => request<{ scans: ScanSummary[]; nextCursor?: string | null; nextBefore: string | null; missingScans?: number }>(`/v1/scans?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`));
+    // A server without the value cursor would silently end history at page one. Refuse it plainly instead.
+    if (!Array.isArray(r.scans) || !(r.nextCursor === null || (typeof r.nextCursor === "string" && r.nextCursor.length > 0 && r.nextCursor !== cursor))
+      || typeof r.missingScans !== "number" || !Number.isSafeInteger(r.missingScans) || r.missingScans < 0) throw new ApiError("Your history needs a newer service than the one that answered. Nothing was changed. Try again later.", 502);
+    return { ...r, nextCursor: r.nextCursor, missingScans: r.missingScans };
+  },
+  exportAll: async () => {
+    const r = await account(() => request<{
+      scans: unknown[]; scansIncluded: number; missingScans: number; missingScansComplete: boolean; truncated: boolean; note: string;
+    }>("/v1/export"));
+    if (!Array.isArray(r.scans) || r.scans.length !== r.scansIncluded || !Number.isSafeInteger(r.missingScans)
+      || r.missingScans < 0 || typeof r.truncated !== "boolean" || r.missingScansComplete !== !r.truncated
+      || typeof r.note !== "string" || !r.note.trim()) {
+      throw new ApiError("The service could not confirm the export contents. Nothing was shared.", 502);
+    }
+    return r;
+  },
   deleteAccount: () => account(() => request<{ ok: true; message: string }>("/v1/me", { method: "DELETE", body: { confirm: true } })),
   signOutEverywhere: () => account(() => request<{ ok: true }>("/v1/auth/signout-all", { method: "POST", body: {} })),
   feedback: (text: string, context: string, contact?: string) =>
