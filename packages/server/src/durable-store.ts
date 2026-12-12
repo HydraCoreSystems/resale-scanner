@@ -162,6 +162,19 @@ export class DurableStore implements Store {
     const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
     return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
   }
+  async listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
+    const key = `rs:scans:${accountId}`;
+    let start = 0;
+    if (afterId !== undefined) {
+      const rank = await this.r.cmd<number | null>(["ZREVRANK", key, afterId]);
+      if (rank === null || rank === undefined) return [];
+      start = Number(rank) + 1;
+    }
+    const ids = await this.r.cmd<string[]>(["ZREVRANGE", key, start, start + Math.max(1, limit) - 1]);
+    if (!ids.length) return [];
+    const raws = await this.r.cmd<(string | null)[]>(["MGET", ...ids.map((i) => `rs:scan:${i}`)]);
+    return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as ScanRecord);
+  }
   getCache(key: string) {
     return this.getJson<CacheEntry>(`rs:cache:${key}`);
   }

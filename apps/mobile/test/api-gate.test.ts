@@ -5,7 +5,7 @@ import { buyAndVerify } from "../src/server-gate";
 vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { apiUrl: "https://fixture.test" } } } }));
 
 const live = {
-  ready: true,
+  ready: true, storeAnswered: true,
   providers: { sold: "live", soldVerified: true },
   purchasesOpen: { apple: true },
 };

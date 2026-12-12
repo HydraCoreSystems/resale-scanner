@@ -42,6 +42,8 @@ export interface Deps {
 }
 
 /** Notes an hour from one network, and from everyone together. */
+/** Most scans one export holds. The response says so when it cuts. */
+const EXPORT_CAP = 5000;
 const FEEDBACK_PER_NETWORK = 5;
 const FEEDBACK_GLOBAL = 120;
 const MAX_IMAGE_BYTES = 500 * 1024;
@@ -279,17 +281,29 @@ export function createApp(deps: Deps) {
   app.get("/v1/export", async (c) => {
     const a = c.get("account");
     const all: ScanRecord[] = [];
-    let before: string | undefined;
-    for (let i = 0; i < 50; i++) {
-      const page = await deps.store.listScans(a.id, 100, before);
+    let after: string | undefined;
+    let truncated = false;
+    // Pages by scan id, so scans made in the same millisecond are never dropped at a page edge.
+    for (;;) {
+      const page = await deps.store.listScansAfter(a.id, after, 100);
       if (!page.length) break;
-      all.push(...page);
-      before = page[page.length - 1]?.createdAt;
-      if (page.length < 100) break;
+      for (const s of page) {
+        if (all.length >= EXPORT_CAP) {
+          truncated = true;
+          break;
+        }
+        all.push(s);
+      }
+      if (truncated || page.length < 100) break;
+      after = page[page.length - 1]?.id;
     }
     return c.json({
       exportedAt: now().toISOString(),
       account: { id: a.id, createdAt: a.createdAt, entitlement: entitlement(a, now()), purchasesApplied: a.seenTransactions.length },
+      scanLimit: EXPORT_CAP,
+      scansIncluded: all.length,
+      truncated,
+      note: truncated ? `This export holds your newest ${EXPORT_CAP} scans. Older scans were left out.` : "This export holds every saved scan.",
       scans: all.map((s) => ({ ...summary(s), candidates: s.candidates, stats: s.stats ?? null, listings: s.listings ?? [], lookbackDays: s.lookbackDays ?? null })),
     });
   });

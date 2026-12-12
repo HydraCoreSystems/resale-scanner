@@ -23,7 +23,7 @@ export const PRIVACY: Section[] = [
   },
   {
     head: "Export and deletion",
-    body: "Settings has Export my data and Delete my account. They work while the account service is running, and the app says when it is not. Export gives your account summary and saved scans. It does not include feedback notes, sign in subject identifiers, transaction identifiers or the price lookup cache. Account deletion removes your account, your sign in keys and every saved scan from our server. Feedback notes can stay for up to 180 days. A transaction record tied to an internal account identifier can stay so the same purchase cannot be used twice. A price lookup cache can stay for up to 3 days. Deleting your account does not cancel a store subscription. Cancel it in Google Play or the App Store.",
+    body: "Settings has Export my data and Delete my account. They work while the account service is running, and the app says when it is not. Export gives your account summary and saved scans. It does not include feedback notes, sign in subject identifiers, transaction identifiers or the price lookup cache. Export holds up to your newest 5000 scans and says so in the file if it had to leave older ones out. Account deletion removes your account, your sign in keys and every saved scan from our server. Feedback notes can stay for up to 180 days. A transaction record tied to an internal account identifier can stay so the same purchase cannot be used twice. A price lookup cache can stay for up to 3 days. Deleting your account does not cancel a store subscription. Cancel it in Google Play or the App Store.",
   },
   {
     head: "Who sees it",

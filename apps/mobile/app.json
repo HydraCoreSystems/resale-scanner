@@ -66,10 +66,11 @@
     },
     "android": {
       "package": "com.gatheringmoss.resalescanner",
+      "allowBackup": false,
       "permissions": [
         "android.permission.CAMERA"
       ],
-      "versionCode": 7,
+      "versionCode": 8,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW",

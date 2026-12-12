@@ -109,7 +109,7 @@ describe("no unproved claim, price or dev code in any reached file", () => {
     "Test build",
     "Not real sales",
     "Dev sign in",
-    "recorded sales",
+    "recorded sales", "recorded sale",
     "real sold prices",
   ];
   const lower = (s: string) => s.toLowerCase();
@@ -156,8 +156,8 @@ describe("Android permissions are blocked, not merely unused", () => {
     expect(camera?.[1]?.recordAudioAndroid).toBe(false);
   });
 
-  it("keeps versionCode 7 and ships no haptics package", () => {
-    expect(android.versionCode).toBe(7);
+  it("keeps versionCode 8 and ships no haptics package", () => {
+    expect(android.versionCode).toBe(8);
     const pkg = JSON.parse(readFileSync(join(MOBILE, "package.json"), "utf8"));
     expect(Object.keys(pkg.dependencies)).not.toContain("expo-haptics");
     expect(Object.keys(pkg.devDependencies ?? {})).not.toContain("expo-haptics");

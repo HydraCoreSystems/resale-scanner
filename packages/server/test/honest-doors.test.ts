@@ -173,3 +173,51 @@ describe("item 6: feedback rate limit", () => {
     expect(fake.log.some((c) => c[0] === "EXPIRE")).toBe(true);
   });
 });
+
+describe("export pages by scan id and says when it cuts", () => {
+  const mkScan = (i: number, ms: number, accountId = "A") => ({ id: `s${String(i).padStart(5, "0")}`, accountId, createdAt: new Date(Date.UTC(2026, 11, 1) + ms).toISOString(), kind: "text" as const, candidates: ["x"], dataSource: "real" as const, priceCalls: 0, spentFrom: "free" as const });
+  async function walk(store: Store) {
+    const out: string[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await store.listScansAfter("A", after, 100);
+      if (!page.length) break;
+      out.push(...page.map((s) => s.id));
+      after = page[page.length - 1]?.id;
+      if (page.length < 100) break;
+    }
+    return out;
+  }
+  it("keeps every scan when 250 scans share one millisecond, on both stores", async () => {
+    const f = fakeUpstash();
+    const durable = new DurableStore(new UpstashRest("https://x.example", "tok", f.doFetch));
+    const mem = new FileStore();
+    for (const store of [durable, mem] as Store[]) {
+      for (let i = 0; i < 250; i++) await store.putScan(mkScan(i, 5));
+      const ids = await walk(store);
+      expect(ids).toHaveLength(250);
+      expect(new Set(ids).size).toBe(250);
+    }
+  });
+  async function exportOf(n: number) {
+    const { app, deps } = mk();
+    const token = await signIn(app);
+    const me = await json(await app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } }));
+    for (let i = 0; i < n; i++) await deps.store.putScan(mkScan(i, 5, me.accountId));
+    return json(await app.request("/v1/export", { headers: { authorization: `Bearer ${token}` } }));
+  }
+  it("route: carries all 250 same millisecond scans and says nothing was cut", async () => {
+    const r = await exportOf(250);
+    expect(r.scansIncluded).toBe(250);
+    expect(r.scans).toHaveLength(250);
+    expect(r.truncated).toBe(false);
+    expect(r.scanLimit).toBe(5000);
+  });
+  it("route: past the cap it keeps the newest 5000 and says so", async () => {
+    const r = await exportOf(5003);
+    expect(r.scans).toHaveLength(5000);
+    expect(r.scansIncluded).toBe(5000);
+    expect(r.truncated).toBe(true);
+    expect(r.note).toMatch(/newest 5000 scans/);
+  });
+});

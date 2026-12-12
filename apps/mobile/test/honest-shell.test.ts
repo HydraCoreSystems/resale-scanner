@@ -15,7 +15,7 @@ const DASH = new RegExp("[\\u2013\\u2014]|-{2}");
 const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 const allText = (xs: { head: string; body: string }[]) => xs.map((x) => `${x.head}\n${x.body}`).join("\n");
 const health = (over: Record<string, unknown> = {}) => ({
-  ready: true,
+  ready: true, storeAnswered: true,
   providers: { soldVerified: false, sold: "unavailable" },
   purchases: { apple: "configured", google: "not_configured" },
   purchasesOpen: { apple: false, google: false },
@@ -185,5 +185,39 @@ describe("item 6 seam: the feedback form shows the server's honest 429 words", (
       globalThis.fetch = realFetch;
     }
     expect(n).toBeGreaterThan(0);
+  });
+});
+
+describe("vc7 audit item 1: ready counts only with storeAnswered exactly true", () => {
+  const base = { providers: { soldVerified: true, sold: "live", naming: "live" }, purchases: { apple: "configured", google: "configured" }, purchasesOpen: { apple: true, google: true } };
+  it("an old server that says only ready true opens nothing", () => {
+    const s = interpretHealth({ ...base, ready: true });
+    expect(s.accountOpen).toBe(false);
+    expect(s.scansOpen).toBe(false);
+    expect(s.restoreOpen).toEqual({ apple: false, google: false });
+    expect(s.purchasesOpen).toEqual({ apple: false, google: false });
+  });
+  it("missing, false, text, one and null storeAnswered all stay closed", () => {
+    for (const storeAnswered of [undefined, false, "true", 1, null, {}]) {
+      expect(interpretHealth({ ...base, ready: true, storeAnswered }).accountOpen).toBe(false);
+    }
+  });
+  it("ready false with storeAnswered true is closed, and both true opens the account door", () => {
+    expect(interpretHealth({ ...base, ready: false, storeAnswered: true }).accountOpen).toBe(false);
+    expect(interpretHealth({ ready: true, storeAnswered: true, providers: { sold: "unavailable" }, purchasesOpen: { apple: false, google: false } }).accountOpen).toBe(true);
+  });
+});
+
+describe("vc7 audit item 3: session tokens cannot ride a backup", () => {
+  it("app.json turns Android backup off", async () => {
+    const { readFileSync } = await import("node:fs");
+    const cfg = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+    expect(cfg.expo.android.allowBackup).toBe(false);
+  });
+  it("the only place the session token is kept is the secure store", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/session.tsx", import.meta.url), "utf8");
+    expect(src).toContain("SecureStore.setItemAsync(TOKEN_KEY");
+    expect(src).not.toMatch(/AsyncStorage\.setItem\([^)]*token/i);
   });
 });

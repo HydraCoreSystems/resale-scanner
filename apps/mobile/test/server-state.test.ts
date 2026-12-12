@@ -9,7 +9,7 @@ const DASH = /[‒–—―]|--/;
 const strings = (o: object): string[] => Object.values(o).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "object" && v ? strings(v) : []));
 
 describe("interpretHealth", () => {
-  const live = { ready: true, providers: { soldVerified: true, sold: "live" } };
+  const live = { ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "live" } };
   it("an older server that answers only ok is unknown, and scans and purchases are closed", () => {
     const s = interpretHealth({ ok: true });
     expect(s.known).toBe(false);
@@ -29,17 +29,17 @@ describe("interpretHealth", () => {
   it("purchases open only when the server says true for that store AND sold data is verified AND the server is ready", () => {
     expect(interpretHealth({ ...live, purchasesOpen: { apple: true, google: false } }).purchasesOpen).toEqual({ apple: true, google: false });
     expect(interpretHealth({ ...live, purchasesOpen: {} }).purchasesOpen).toEqual({ apple: false, google: false });
-    expect(interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: false, sold: "live" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
     expect(interpretHealth({ ready: false, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
-    expect(interpretHealth({ ready: true, providers: { soldVerified: true, sold: "unavailable" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
+    expect(interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "unavailable" }, purchasesOpen: { apple: true, google: true } }).purchasesOpen).toEqual({ apple: false, google: false });
   });
   it("scans open only when ready, live and verified", () => {
     expect(interpretHealth(live).scansOpen).toBe(true);
     expect(interpretHealth({ ...live, ready: false }).scansOpen).toBe(false);
-    expect(interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" } }).scansOpen).toBe(false);
+    expect(interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: false, sold: "live" } }).scansOpen).toBe(false);
   });
   it("restore stays closed on a ready server until that store is configured and verified open", () => {
-    const s = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
+    const s = interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
     expect(s.restoreOpen).toEqual({ apple: false, google: false });
     expect(s.purchasesOpen).toEqual({ apple: false, google: false });
     expect(interpretHealth({ ready: false, providers: {} }).restoreOpen).toEqual({ apple: false, google: false });
@@ -125,14 +125,14 @@ describe("Google sign in with no client ID in the build", () => {
 
 describe("strict health shape", () => {
   it.each([undefined, "sample", "unavailable", "LIVE", 42, null])("closes scans and sales when sold is %s", (sold) => {
-    const state = interpretHealth({ ready: true, providers: { soldVerified: true, sold }, purchasesOpen: { apple: true, google: true } });
+    const state = interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: true, sold }, purchasesOpen: { apple: true, google: true } });
     expect(state.scansOpen).toBe(false);
     expect(state.purchasesOpen).toEqual({ apple: false, google: false });
     expect(state.restoreOpen).toEqual({ apple: false, google: false });
   });
 
   it("requires an actual boolean true for each store", () => {
-    const state = interpretHealth({ ready: true, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: "true", google: 1 } });
+    const state = interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "live" }, purchasesOpen: { apple: "true", google: 1 } });
     expect(state.scansOpen).toBe(true);
     expect(state.purchasesOpen).toEqual({ apple: false, google: false });
   });

@@ -45,7 +45,7 @@ export function computeVerdict(
     return {
       call: "not_enough_sales",
       ...empty,
-      explanation: `Only ${stats.count} recorded ${stats.count === 1 ? "sale" : "sales"} found. Not enough to call it.`,
+      explanation: `Only ${stats.count} ${stats.count === 1 ? "sale" : "sales"} came back from the data service. Not enough to call it.`,
     };
   }
 

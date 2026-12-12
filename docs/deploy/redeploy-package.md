@@ -80,3 +80,9 @@ UPDATE, DECEMBER 12, 2026 (versionCode 7 line)
 2. /health now reports storeAnswered. ready is true only while a real write and read of one named key (rs:health, expires in 120 seconds) answers, checked at most once every 30 seconds when it answers and every 5 when it does not, with a 2.5 second bound. Remote proof checks that ready true comes with storeAnswered true.
 3. /v1 purchase routes answer 503 while purchasesOpen is false for that store, so no receipt grants while health says closed.
 4. Feedback is limited to 5 notes an hour per hashed network address and 120 an hour in all, counters in the store under rs:rl, no raw address kept.
+
+UPDATE, DECEMBER 12, 2026 (versionCode 8, audit only)
+
+1. Package id is now 5e5f03af43bb (api/handler.js, api/_p0.js to api/_p3.js, vercel.json). Deploy branch deploy/2ndglance-server carries it.
+2. Server change: /v1/export pages by scan id, reports scanLimit 5000, scansIncluded and truncated. The terms page leaves out the hand check sentence once scanning is open.
+3. The phone from this build opens nothing against a server that does not report storeAnswered true. Deploy before any phone test.

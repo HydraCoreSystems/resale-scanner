@@ -4,18 +4,18 @@ import { join } from "node:path";
 import { UNKNOWN_STATE, createServerCheck, fetchServerState, interpretHealth, type ServerState } from "../src/server-state";
 import { buyAndVerify, ifRestoreOpen, ifScansOpen, scansClosedCopy } from "../src/server-gate";
 
-const live = { ready: true, providers: { soldVerified: true, sold: "live" } };
+const live = { ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "live" } };
 
 /** Every server the scan screen must refuse to talk to, named the way the audit named them. */
 const CLOSED: [string, ServerState][] = [
   ["an older server that answers only ok true", interpretHealth({ ok: true })],
   ["an unknown answer", interpretHealth({ something: "else" })],
   ["no answer at all", UNKNOWN_STATE],
-  ["sold data unavailable", interpretHealth({ ready: true, providers: { soldVerified: true, sold: "unavailable" } })],
+  ["sold data unavailable", interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "unavailable" } })],
   ["not ready", interpretHealth({ ...live, ready: false })],
   ["ready missing entirely", interpretHealth({ providers: { soldVerified: true, sold: "live" } })],
   ["ready as the word true", interpretHealth({ ...live, ready: "true" })],
-  ["sold data not verified by hand", interpretHealth({ ready: true, providers: { soldVerified: false, sold: "live" } })],
+  ["sold data not verified by hand", interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: false, sold: "live" } })],
 ];
 
 describe("the scan screen seam: nothing is sent to a closed server", () => {
@@ -84,14 +84,14 @@ describe("purchase sync is gated", () => {
     });
   }
   it("no earlier purchase is sent to a ready server while that store is closed, because the server grants nothing then", async () => {
-    const ready = interpretHealth({ ready: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
+    const ready = interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: false, sold: "unavailable" }, purchases: { apple: "configured", google: "not_configured" }, purchasesOpen: { apple: false, google: false } });
     expect(ready.purchasesOpen).toEqual({ apple: false, google: false });
     for (const store of ["apple", "google"] as const) {
       expect(await ifRestoreOpen(async () => ready, store, async () => "synced")).toMatchObject({ sent: false });
     }
   });
   it("a store that is configured, verified and open syncs", async () => {
-    const open = interpretHealth({ ready: true, providers: { soldVerified: true, sold: "live" }, purchases: { apple: "configured", google: "configured" }, purchasesOpen: { apple: true, google: true } });
+    const open = interpretHealth({ ready: true, storeAnswered: true, providers: { soldVerified: true, sold: "live" }, purchases: { apple: "configured", google: "configured" }, purchasesOpen: { apple: true, google: true } });
     expect(await ifRestoreOpen(async () => open, "google", async () => "synced")).toMatchObject({ sent: true, value: "synced" });
   });
 });

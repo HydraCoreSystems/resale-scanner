@@ -8,7 +8,7 @@ import { UNKNOWN_STATE, interpretHealth } from "../src/server-state";
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { apiUrl: "https://fixture.test" } } } }));
 
-const readyUnverified = { ready: true, providers: { sold: "unavailable", soldVerified: false }, purchasesOpen: { apple: false, google: false } };
+const readyUnverified = { ready: true, storeAnswered: true, providers: { sold: "unavailable", soldVerified: false }, purchasesOpen: { apple: false, google: false } };
 const DASH = new RegExp(String.fromCharCode(91, 0x2013, 0x2014, 93) + "|" + "-".repeat(2));
 
 afterEach(() => vi.unstubAllGlobals());

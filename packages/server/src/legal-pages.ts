@@ -32,7 +32,14 @@ export function stateNote(s: PageState): string {
 }
 
 export const privacyPage = (s: PageState) => shell("Privacy", `<h1>Privacy</h1>${stateNote(s)}${sections(PRIVACY)}<p>To delete your account, see <a href="/delete-account">Delete your account</a>.</p>`);
-export const termsPage = (s: PageState) => shell("Terms", `<h1>Terms</h1>${stateNote(s)}${sections(TERMS)}`);
+/**
+ * The terms say the sold data has not been checked by hand. That is only true until the desk verifies it. Once scanning
+ * is open the page leaves that sentence out rather than keep a claim nobody has rechecked, and the terms text itself
+ * must be rewritten by the desk before then.
+ */
+const HAND_CHECK = " That data has not been checked by hand against real sales, so it is not presented as proof of what any item sold for.";
+export const termsPage = (s: PageState) =>
+  shell("Terms", `<h1>Terms</h1>${stateNote(s)}${sections(s.scansOpen ? TERMS.map((x) => ({ ...x, body: x.body.replace(HAND_CHECK, "") })) : TERMS)}`);
 
 export const deletePage = (s: PageState) =>
   shell(
@@ -40,7 +47,7 @@ export const deletePage = (s: PageState) =>
     `<h1>Delete your account</h1>${stateNote(s)}
 <h2>In the app</h2>
 <p>Open 2ndGlance, go to Settings, and tap Delete my account. This removes your account and every saved scan from our server. It cannot be undone. It does not cancel a store subscription. Cancel that in Google Play or the App Store.</p>
-<p>Settings also has Export my data. Export gives your account summary and saved scans. It does not include feedback notes, sign in subject identifiers, transaction identifiers or the price lookup cache.</p>
+<p>Settings also has Export my data. Export gives your account summary and saved scans. It does not include feedback notes, sign in subject identifiers, transaction identifiers or the price lookup cache. Export holds up to your newest 5000 scans and says so in the file if it had to leave older ones out.</p>
 <h2>What stays</h2>
 <p>Feedback notes can stay for up to 180 days. A transaction record tied to an internal account identifier can stay so the same purchase cannot be used twice. A price lookup cache can stay for up to 3 days.</p>
 <h2>If you cannot use the app</h2>

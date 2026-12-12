@@ -77,3 +77,14 @@ describe("public privacy, terms and deletion pages", () => {
     expect(priv).toMatch(/Upstash/);
   });
 });
+
+describe("terms hand check wording", () => {
+  it("says the data is not hand checked while scanning is paused, and drops that claim once scanning is open", async () => {
+    const paused = await buildApp({});
+    expect(await (await paused.app.request("/terms")).text()).toMatch(/not been checked by hand/);
+    const open = await buildApp({ SOLD_DATA_VERIFIED: "1", PURCHASES_VERIFIED: "1", GOOGLE_PLAY_PACKAGE_NAME: "com.example.app", GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL: "a@b.test", GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: "k" });
+    const t = await (await open.app.request("/terms")).text();
+    expect(t).toContain("Scanning is open.");
+    expect(t).not.toMatch(/not been checked by hand/);
+  });
+});

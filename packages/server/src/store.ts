@@ -80,6 +80,8 @@ export interface Store {
   putScan(s: ScanRecord): MaybePromise<void>;
   deleteScan(id: string): MaybePromise<void>;
   listScans(accountId: string, limit: number, before?: string): MaybePromise<ScanRecord[]>;
+  /** Newest first, ordered by created time then id, resuming strictly after the scan with id afterId. Ties on the same millisecond lose nothing. */
+  listScansAfter(accountId: string, afterId: string | undefined, limit: number): MaybePromise<ScanRecord[]>;
   getCache(key: string): MaybePromise<CacheEntry | undefined>;
   putCache(key: string, e: CacheEntry): MaybePromise<void>;
   /** Counts one hit on a named counter that forgets itself after windowSeconds. Returns the count so far in the window. Holds no user data. */
@@ -186,6 +188,13 @@ export class FileStore implements Store {
       .filter((s) => s.accountId === accountId && (!before || s.createdAt < before))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
+  }
+  listScansAfter(accountId: string, afterId: string | undefined, limit: number) {
+    const all = [...this.scans.values()]
+      .filter((s) => s.accountId === accountId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    const at = afterId === undefined ? -1 : all.findIndex((s) => s.id === afterId);
+    return all.slice(at + 1, at + 1 + limit);
   }
   getCache(key: string) {
     return this.cache.get(key);

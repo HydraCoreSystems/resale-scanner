@@ -24,8 +24,8 @@ export interface ServerState {
    */
   restoreOpen: { apple: boolean; google: boolean };
   /**
-   * Sign in, history, export, deletion, sign out of every device and feedback. Needs a server that says ready exactly true,
-   * which means durable storage and a session secret are in place. It does not need sold data or purchases to be verified.
+   * Sign in, history, export, deletion, sign out of every device and feedback. Needs a server that says ready exactly true
+   * together with storeAnswered exactly true, which means its store really answered a write and a read just now. It does not need sold data or purchases to be verified.
    */
   accountOpen: boolean;
 }
@@ -34,13 +34,16 @@ export const UNKNOWN_STATE: ServerState = { soldVerified: false, purchasesOpen: 
 
 export function interpretHealth(body: unknown): ServerState {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ...UNKNOWN_STATE, answered: true };
-  const b = body as { ready?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown }; purchases?: { apple?: unknown; google?: unknown } };
+  const b = body as { ready?: unknown; storeAnswered?: unknown; providers?: { soldVerified?: unknown; sold?: unknown; naming?: unknown }; purchasesOpen?: { apple?: unknown; google?: unknown }; purchases?: { apple?: unknown; google?: unknown } };
   const open = b.purchasesOpen;
+  // ready counts only with storeAnswered exactly true: the server just wrote and read its store. An older server that
+  // reports ready from variable presence alone, or a malformed answer, is not ready here, so every door stays closed.
+  const ready = b.ready === true && b.storeAnswered === true;
   const soldVerified = b.providers?.soldVerified === true;
   const dataUnavailable = b.ready === false || b.providers?.sold === "unavailable";
   const known = [b.providers, open].some((value) => value != null && typeof value === "object" && !Array.isArray(value));
   // Ready must be exactly true. A missing ready, or the word true as text, is closed.
-  const scansOpen = known && b.ready === true && soldVerified && b.providers?.sold === "live";
+  const scansOpen = known && ready && soldVerified && b.providers?.sold === "live";
   return {
     soldVerified,
     purchasesOpen: {
@@ -52,10 +55,10 @@ export function interpretHealth(body: unknown): ServerState {
     answered: true,
     scansOpen,
     restoreOpen: {
-      apple: known && b.ready === true && b.purchases?.apple === "configured" && open?.apple === true,
-      google: known && b.ready === true && b.purchases?.google === "configured" && open?.google === true,
+      apple: known && ready && b.purchases?.apple === "configured" && open?.apple === true,
+      google: known && ready && b.purchases?.google === "configured" && open?.google === true,
     },
-    accountOpen: known && b.ready === true,
+    accountOpen: known && ready,
   };
 }
 
